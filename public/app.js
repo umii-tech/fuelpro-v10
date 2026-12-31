@@ -376,10 +376,11 @@ function render() {
 }
 let visit = 0;
 async function refresh() {
-  const mine = ++visit, asked = page;
+  const mine = ++visit;
   document.body.classList.add('loading');
   if (!names().includes(page)) page = names()[0];
   if (page === 'POS' && unit.kind !== 'lube') page = names()[0];
+  const asked = page; // after the fallback above, or the first load never renders
   if (page === 'Subscription') billing = await api('account');
   data = page === 'Owner dashboard' || page === 'Subscription' ? (page === 'Subscription' ? [] : await api('state?view=owner')) : await api('state?unit=' + unit.id);
   if (me.expired) show('Subscription expired: view only');
