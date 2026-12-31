@@ -19,8 +19,8 @@ const reportSQL = `SELECT json_build_object(
  'purchases',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name supplier,x.invoice,x.qty,x.rate,x.total FROM purchases x JOIN parties p ON p.id=x.supplier_id WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
  'expenses',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.category,x.amount FROM expenses x WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
  'khata',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name,p.type,x.note,x.amount FROM ledger x JOIN parties p ON p.id=x.party_id WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
- 'credit',(SELECT coalesce(json_agg(t ORDER BY t.created_at,t.id),'[]') FROM (SELECT x.id,x.created_at,coalesce(s.name,o.actor,x.actor,'Office') salesman,p.name,p.type,x.note,x.amount,x.balance
-  FROM (SELECT *,sum(amount) OVER (PARTITION BY party_id ORDER BY created_at,id) balance FROM ledger WHERE unit_id=$1) x JOIN parties p ON p.id=x.party_id
+ 'credit',(SELECT coalesce(json_agg(t ORDER BY t.created_at,(t.amount<0),t.id),'[]') FROM (SELECT x.id,x.created_at,coalesce(s.name,o.actor,x.actor,'Office') salesman,p.name,p.type,x.note,x.amount,x.balance
+  FROM (SELECT *,sum(amount) OVER (PARTITION BY party_id ORDER BY created_at,(amount<0),id) balance FROM ledger WHERE unit_id=$1) x JOIN parties p ON p.id=x.party_id
   LEFT JOIN shifts h ON h.id=x.shift_ref LEFT JOIN parties s ON s.id=h.staff_id LEFT JOIN sales o ON o.id=x.shift_ref
   WHERE x.note NOT IN('reversal','opening balance') AND h.reversed_at IS NULL AND (p.type='customer' OR (p.type='supplier' AND x.amount<0))` + inRange + `) t),
  'audit',(SELECT coalesce(json_agg(t ORDER BY t.created_at),'[]') FROM (SELECT x.created_at,x.input->>'date' shift_date,x.input->>'shift_type' shift_type,p.name staff,x.entered_by,q.decided_by approved_by,x.sales,x.counted-x.expected variance,x.reversed_by,a.detail reason
