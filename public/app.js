@@ -3,7 +3,10 @@ const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const rs = p => (p < 0 ? '-' : '') + 'Rs. ' + (Math.abs(p) / 100).toLocaleString('en-PK', {maximumFractionDigits: 2});
 const qty = v => v == null ? 'piped' : (v / 1000).toLocaleString();
-const when = d => new Date(d).toLocaleString('en-PK', {dateStyle: 'medium', timeStyle: 'short'});
+const when = d => new Date(d).toLocaleString('en-GB', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+const dmy = d => d ? d.split('-').reverse().join('/') : '-';
+// A mouse wheel over a focused number box must not change the amount.
+document.addEventListener('wheel', () => { if (document.activeElement?.type === 'number') document.activeElement.blur(); }, {passive: true});
 const n = (v, k) => Math.round(Number(v || 0) * k);
 const sum = (a, k) => a.reduce((t, x) => t + x[k], 0);
 const KINDS = {fuel: ['Fuel', 'L'], cng: ['CNG', 'kg'], lube: ['Lube', 'pcs']};
@@ -56,7 +59,7 @@ function eye(i) {
   b.onclick = () => { i.type = i.type === 'password' ? 'text' : 'password'; b.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
   return el('span', {className: 'flex gap-2'}, i, b);
 }
-const LABELS = {cash: 'Cash', bank: 'Bank', digital: 'Digital', safe: 'Safe', easypaisa: 'Easypaisa', present: 'Present', late: 'Late', half_day: 'Half day', leave: 'Leave', absent: 'Absent', basic: 'Basic', growth: 'Growth', pro: 'Pro', 'shift cash': 'Shift cash', udhaar: 'Udhaar', recovery: 'Recovery', 'customer recovery': 'Customer recovery', 'supplier payment': 'Supplier payment', 'opening balance': 'Opening balance', 'counter udhaar': 'Counter udhaar', 'sale return': 'Sale return', reversal: 'Reversal', pending: 'Pending', approved: 'Approved', rejected: 'Rejected'};
+const LABELS = {morning: 'Morning', evening: 'Evening', night: 'Night', cash: 'Cash', bank: 'Bank', digital: 'Digital', safe: 'Safe', easypaisa: 'Easypaisa', present: 'Present', late: 'Late', half_day: 'Half day', leave: 'Leave', absent: 'Absent', basic: 'Basic', growth: 'Growth', pro: 'Pro', 'shift cash': 'Shift cash', udhaar: 'Udhaar', recovery: 'Recovery', 'customer recovery': 'Customer recovery', 'supplier payment': 'Supplier payment', 'opening balance': 'Opening balance', 'counter udhaar': 'Counter udhaar', 'sale return': 'Sale return', reversal: 'Reversal', pending: 'Pending', approved: 'Approved', rejected: 'Rejected'};
 const nice = v => LABELS[v] || v;
 function fail(f, message) {
   let p = f.querySelector('.formerr');
@@ -90,7 +93,7 @@ function form(title, fields, save) {
 }
 const list = (title, rows) => el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
   ...(rows.length ? rows : ['Nothing yet']).map(t => typeof t === 'string' ? el('p', {textContent: t}) : t));
-const stats = pairs => el('div', {className: 'grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.map(([k, v]) =>
+const stats = pairs => el('div', {className: 'kpis grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.map(([k, v]) =>
   el('div', {className: 'card'}, el('p', {textContent: k}), el('p', {className: 'text-xl font-bold break-words', textContent: v}))));
 const of = type => data.parties.filter(p => p.type === type);
 const shiftRow = s => `${s.reversed ? '[REVERSED] ' : ''}${when(s.created_at)} ${s.staff}: ${rs(s.sales)}, variance ${rs(s.variance)}${Math.abs(s.variance) > unit.variance_limit ? ' (check)' : ''}, entered by ${s.entered_by}`;
@@ -123,7 +126,23 @@ const REPORTS = {
 };
 const more = (label, content) => el('details', {}, el('summary', {className: 'btn-line inline-block cursor-pointer', textContent: label}), content);
 const theme = () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} };
-const ICONS = {Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 11l9-8 9 8v10H3z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01'};
+const ICONS = {Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 11l9-8 9 8v10H3z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01', Subscription: 'M12 3l3 6 6 1-4 4 1 7-6-3-6 3 1-7-4-4 6-1z', Stock: 'M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z', Purchases: 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', History: 'M12 8v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z', Reports: 'M5 20V10M12 20V4M19 20v-7', Operations: 'M14 6a4 4 0 005 5l-9 9-4-4 9-9z', POS: 'M4 5h16v14H4zM4 10h16', Suppliers: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19h.01M17 19h.01', Staff: 'M9 5a3 3 0 100 6 3 3 0 000-6zM3 20c0-6 12-6 12 0M17 6a3 3 0 010 5M18 15c2 1 3 2 3 5'};
+const GROUPS = [['Daily work', ['Owner dashboard', 'Dashboard', 'Shift Wizard', 'POS', 'Approvals', 'My record']], ['Money and stock', ['Accounts', 'Stock', 'Purchases']], ['People', ['Customers', 'Suppliers', 'Staff']], ['Records and setup', ['History', 'Reports', 'Operations', 'Subscription', 'Settings']]];
+const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
+function openMenu() {
+  const d = el('dialog', {className: 'modal drawer'});
+  d.append(...navList(p => { d.close(); go(p); }));
+  d.onclose = () => d.remove(); d.onclick = e => { if (e.target === d && e.offsetX > d.clientWidth) d.close(); };
+  document.body.append(d); d.showModal();
+}
+// Today's figures from the loaded shifts (Pakistan date), plus POS sales for Lube.
+function hero() {
+  const day = d => new Date(d).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}), today = day(Date.now());
+  const list = data.shifts.filter(s => !s.reversed && day(s.created_at) === today), net = sum(list, 'variance');
+  return el('div', {className: 'card hero'}, el('small', {textContent: `TODAY’S SALE · ${dmy(today)}`}), el('strong', {textContent: rs(sum(list, 'sales') + (unit.kind === 'lube' ? data.pos_today : 0))}),
+    el('p', {textContent: list.length ? `${list.length} shift(s) closed · ${net === 0 ? 'balanced' : (net < 0 ? 'short ' : 'excess ') + rs(Math.abs(net))}` : 'No shift closed yet today'}),
+    el('div', {className: 'chips'}, ...data.items.map(i => el('span', {textContent: i.name}, el('b', {textContent: rs(i.price)})))));
+}
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
   for (const [k, v] of Object.entries({viewBox: '0 0 24 24', width: 22, height: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round'})) svg.setAttribute(k, v);
@@ -134,11 +153,7 @@ function bottomNav() {
   const all = names(), main = (me.role === 'salesman' ? ['Shift Wizard', 'My record', 'Settings'] : ['Dashboard', 'Approvals', 'Accounts', 'Customers']).filter(p => all.includes(p));
   const item = (p, onclick) => el('button', {className: p === page ? 'active' : '', onclick}, icon(p), el('span', {textContent: p === 'My record' ? 'Record' : p === 'Shift Wizard' ? 'Shift' : p}), ...(p === 'Approvals' && waiting() ? [el('i', {className: 'badge', textContent: waiting()})] : []));
   const rest = all.filter(p => !main.includes(p));
-  $('#bottom').replaceChildren(...main.map(p => item(p, () => go(p))), ...(rest.length ? [item('More', () => {
-    const d = el('dialog', {className: 'modal sheet'});
-    d.append(...rest.map(p => el('button', {className: 'btn-line w-full mb-2', textContent: p, onclick: () => { d.close(); go(p); }})), el('button', {className: 'btn w-full', textContent: 'Close', onclick: () => d.close()}));
-    d.onclose = () => d.remove(); document.body.append(d); d.showModal();
-  })] : []));
+  $('#bottom').replaceChildren(...main.map(p => item(p, () => go(p))), ...(rest.length ? [item('More', openMenu)] : []));
 }
 let onDate = '';
 const shiftTable = (title, shifts) => table(title, ['Date', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Status'], shifts.map(x => [when(x.created_at), x.staff, x.entered_by, rs(x.sales), rs(x.variance), pill(x.reversed ? 'reversed' : 'approved')]));
@@ -152,12 +167,12 @@ const pages = {
     return [pick, audit(), credit(), el('div', {className: 'grid grid-cols-2 lg:grid-cols-3 gap-3'}, ...Object.entries(REPORTS).map(([k, [label, key]]) =>
         el('button', {className: 'card text-left' + (k === detail ? ' ring-2 ring-white' : ''), onclick: () => { detail = k; render(); }}, el('p', {textContent: label}), el('p', {className: 'font-bold break-words', textContent: rs(sum(report[k], key))})))),
       el('button', {className: 'btn', textContent: 'Download CSV', onclick: () => saveCsv(`${detail}_${range.from}_${range.to}.csv`, heads, rows)}),
-      table(title, heads, rows)];
+      table(title, heads, report[detail].map(r => [when(r.created_at), ...cells(r).map(c => typeof c === 'number' ? rs(c) : c)]))];
   },
   'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales'))], ['Variance today', rs(sum(data, 'variance'))], ['Customers owe', rs(sum(data, 'receivable'))], [sum(data, 'payable') < 0 ? 'Supplier advance (check)' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable')))]]),
     table('Stations today', ['Business', 'Sales', 'Variance', 'Pending', 'Udhaar', 'Payable'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u.sales), rs(u.variance), String(u.flagged), rs(u.receivable), u.payable < 0 ? `Advance ${rs(-u.payable)}` : rs(u.payable)])),
     more('+ New station', form('Add station', [input('name', 'Station name', 'text')], async v => { await manage({action: 'station', name: v.name}); await loadMe(); }))],
-  Dashboard: () => [stats([['Recent sales', rs(sum(data.shifts.filter(s => !s.reversed), 'sales'))], ['Customers owe', rs(sum(of('customer'), 'balance'))], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance')))], ['Staff', String(of('staff').length)], ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today)]] : [])]),
+  Dashboard: () => [hero(), stats([['Recent sales', rs(sum(data.shifts.filter(s => !s.reversed), 'sales'))], ['Customers owe', rs(sum(of('customer'), 'balance'))], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance')))], ['Staff', String(of('staff').length)], ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today)]] : [])]),
     shiftTable('Recent shifts', data.shifts.slice(0, 20)),
     el('button', {className: 'btn', textContent: 'Download shifts (CSV)', onclick: csv})],
   'Shift Wizard': () => {
@@ -197,7 +212,7 @@ const pages = {
   Subscription: () => {
     const o = billing.org;
     const decide = (id, approve) => async () => { try { await api('account', {action: 'decide', id, approve}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); } };
-    return [stats([['Plan', nice(o.plan)], ['Stations (one site with Fuel, CNG and Lube counts as 1)', `${o.stations} of ${o.station_limit}`], [o.expired ? 'Expired' : 'Valid until', new Date(o.expires_at).toLocaleDateString('en-PK')]]),
+    return [stats([['Plan', nice(o.plan)], ['Stations (one site with Fuel, CNG and Lube counts as 1)', `${o.stations} of ${o.station_limit}`], [o.expired ? 'Expired' : 'Valid until', new Date(o.expires_at).toLocaleDateString('en-GB')]]),
       list('Monthly plans', ['Basic: 1 station, Rs. 1,999', 'Growth: 3 stations, Rs. 4,499', 'Pro: 5 stations, Rs. 7,499', 'Pay by Easypaisa or bank, then send the transaction ID below. Enterprise: 0316-8432329']),
       form('Payment request', [select('plan', 'Plan', ['basic', 'growth', 'pro'].map(x => ({id: x, name: x}))), input('ref', 'Transaction ID', 'text')], async v => { await api('account', {action: 'pay', plan: v.plan, ref: v.ref}); return 'Payment pending approval'; }),
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`}),
@@ -219,14 +234,14 @@ const pages = {
       if (!answer) return;
       try { await api('approve', {unit: unit.id, id: s.id, approve, back, note: approve ? '' : answer}); await loadMe(); await refresh(); show(back ? 'Sent back to salesman' : approve ? 'Shift approved and posted' : 'Shift rejected'); } catch (e) { show(e.message, true); }
     };
-    return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${i.shift_type || 'day'} shift, ${i.date || ''} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
+    return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${nice(i.shift_type) || 'Day'} shift, ${dmy(i.date)} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
       `Sale ${rs(t.sale)}, expected ${rs(t.expected)}, counted ${rs(i.counted)}, variance ${rs(t.variance)}`,
       `Float ${rs(i.float)}, digital ${rs(i.digital)}, expense ${rs(i.expense)}`,
       ...[['Udhaar', i.credits], ['Recovery', i.recoveries], ['Payment', i.payments]].flatMap(([k, a]) => (a || []).map(e => `${k} ${name(e.party_id)}: ${rs(e.amount)}`)),
       el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {className: 'btn', textContent: 'Approve', onclick: decide(true)}), el('button', {className: 'btn-bad', textContent: 'Reject', onclick: decide(false)}), el('button', {className: 'btn-warn col-span-2', textContent: 'Send back', onclick: decide(false, true)}))]);
   }) : [list('Pending shifts', [])],
   Accounts: () => {
-    const acc = ['cash', 'bank', 'digital', 'safe'].map(a => ({id: a, name: a}));
+    const acc = ['cash', 'bank', 'digital', 'safe'].map(a => ({id: a, name: a[0].toUpperCase() + a.slice(1)}));
     const act = (title, action, fields) => more(title, form(title, [...fields, input('amount', 'Amount (Rs.)')].map(x => x), async v => {
       await api('money', {id: opId, unit: unit.id, action, party: Number(v.party || 0), from: v.from || '', to: v.to || '', reason: v.reason || '', amount: n(v.amount, 100)});
       opId = crypto.randomUUID();
@@ -361,10 +376,10 @@ function saveCsv(name, heads, rows) {
   download(name, 'text/csv', '\ufeff' + [['FuelPro: ' + unit.station + ' ' + KINDS[unit.kind][0], 'Umar Tech Studio 0316-8432329'], heads, ...rows].map(r => r.map(cell).join(',')).join('\n'));
 }
 const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Reversed'], data.shifts.map(s => [when(s.created_at), s.staff, s.entered_by, s.sales / 100, s.variance / 100, s.reversed ? 'yes' : '']));
-function table(title, heads, rows) {
+function table(title, heads, rows, empty = 'Nothing yet') {
   const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { const td = el(tag, {className: 'p-2 text-left'}, nice(c)); td.dataset.label = heads[i]; return td; }));
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
-    rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : el('p', {textContent: 'Nothing yet'}));
+    rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : el('p', {textContent: empty}));
 }
 function party(type) {
   const label = type === 'customer' ? 'Customers' : 'Suppliers';
@@ -377,7 +392,7 @@ function party(type) {
       more('Edit details', form('Save ' + type + ' details', [input('name', 'Name', 'text', true, p.name), input('phone', 'Phone', 'tel', false, p.phone)], v => manage({action: 'editparty', party: p.id, name: v.name, phone: v.phone})))];
   }
   const rows = el('div');
-  const draw = q => rows.replaceChildren(table(label, ['Name', 'Phone', 'Balance'], of(type).filter(x => (x.name + ' ' + x.phone).toLowerCase().includes(q.toLowerCase())).map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; render(); }}), x.phone || '-', owed(x.balance, type) + (x.credit_limit && x.balance > x.credit_limit ? ' · over limit' : '')])));
+  const draw = q => rows.replaceChildren(table(label, ['Name', 'Phone', 'Balance'], of(type).filter(x => (x.name + ' ' + x.phone).toLowerCase().includes(q.toLowerCase())).map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; render(); }}), x.phone || '-', owed(x.balance, type) + (x.credit_limit && x.balance > x.credit_limit ? ' · over limit' : '')]), q ? `No match for “${q}”` : `No ${label.toLowerCase()} yet`));
   draw('');
   return [el('input', {className: 'field', type: 'search', placeholder: 'Search name or phone', ariaLabel: 'Search ' + label, oninput: e => draw(e.target.value)}), rows,
     more('+ Add ' + type, form('Add ' + type, [input('name', 'Name', 'text'), input('phone', 'Phone', 'tel', false)], v => manage({action: 'party', type, name: v.name, phone: v.phone})))];
@@ -386,16 +401,17 @@ function party(type) {
 
 const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription'] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Settings'] : [])];
 function render() {
-  $('#nav').replaceChildren(...names().map(p => el('button', {className: 'whitespace-nowrap rounded-lg px-3 py-2 text-left ' + (p === page ? 'bg-white text-slate-900' : ''), textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : ''), onclick: () => go(p)})));
+  $('#nav').replaceChildren(...navList(go));
   bottomNav();
-  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
+  $('#view').classList.toggle('enter', page !== shown); shown = page; // animate only on page change
+  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
 }
-let visit = 0;
+let visit = 0, shown;
 const cache = {};
 function audit() {
-  const heads = ['Saved', 'Shift date', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
-  const rows = report.audit.map(r => [when(r.created_at), r.shift_date || '-', r.staff, r.entered_by, r.approved_by || '-', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
-  const money = f => rows.map(r => r.map((c, i) => i === 5 || i === 6 ? f(c) : c));
+  const heads = ['Saved', 'Shift date', 'Shift', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
+  const rows = report.audit.map(r => [when(r.created_at), dmy(r.shift_date), r.shift_type || '-', r.staff, r.entered_by, r.approved_by || '-', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
+  const money = f => rows.map(r => r.map((c, i) => i === 6 || i === 7 ? f(c) : c));
   return el('div', {className: 'space-y-2'}, table('Shift audit', heads, money(rs)),
     el('button', {className: 'btn-line', textContent: 'Export shift audit CSV', onclick: () => saveCsv('shift-audit.csv', heads, money(c => c / 100))}));
 }
@@ -414,8 +430,8 @@ function credit() {
     const hit = report.credit.filter(r => has(r.salesman, who) && has(r.name, party));
     const gave = r => r.amount > 0 || r.note === 'sale return';
     out.replaceChildren(
-      ...block('Credit and recovery', ['Date', 'Salesman / entered by', 'Customer', 'Credit', 'Recovery', 'Balance'], hit.filter(r => r.type === 'customer').map(r => [when(r.created_at), r.salesman, r.name, gave(r) ? r.amount : 0, gave(r) ? 0 : -r.amount, r.balance]), [3, 4]),
-      ...block('Supplier payments', ['Date', 'Salesman', 'Supplier', 'Amount'], hit.filter(r => r.type === 'supplier').map(r => [when(r.created_at), r.salesman, r.name, -r.amount]), [3]));
+      ...block('Credit and recovery', ['Date', 'Salesman / entered by', 'Customer', 'Credit', 'Recovery', 'Balance'], hit.filter(r => r.type === 'customer').reverse().map(r => [when(r.created_at), r.salesman, r.name, gave(r) ? r.amount : 0, gave(r) ? 0 : -r.amount, r.balance]), [3, 4]),
+      ...block('Supplier payments', ['Date', 'Salesman', 'Supplier', 'Amount'], hit.filter(r => r.type === 'supplier').reverse().map(r => [when(r.created_at), r.salesman, r.name, -r.amount]), [3]));
   };
   draw();
   return el('div', {className: 'space-y-2'}, who, party, out);
@@ -423,8 +439,8 @@ function credit() {
 async function refresh() {
   const mine = ++visit;
   document.body.classList.add('loading');
-  if (!names().includes(page)) page = names()[0];
-  if (page === 'POS' && unit.kind !== 'lube') page = names()[0];
+  if (!names().includes(page)) page = names().includes('Dashboard') ? 'Dashboard' : names()[0];
+  if (page === 'POS' && unit.kind !== 'lube') page = names().includes('Dashboard') ? 'Dashboard' : names()[0];
   const asked = page; // after the fallback above, or the first load never renders
   // Fetch in parallel and assign only if this is still the current screen.
   const u = unit?.id, want = {};
@@ -450,7 +466,7 @@ function go(p) {
   page = p; profile = 0;
   const v = $('#view'), hit = p !== 'Reports' && cache[unit?.id + p]; // reports are never shown from cache
   bottomNav();
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
+  document.querySelectorAll('#nav button').forEach(b => (b.ariaCurrent = b.textContent.startsWith(p) ? 'page' : null));
   if (hit) { ({data, billing, queue, report, ops, cash, hist} = hit); render(); }
   else if (!v.children.length) v.replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
   v.inert = true; // the old screen stays visible but cannot be used until fresh data arrives
@@ -465,6 +481,7 @@ async function loadMe() {
   if (unit) $('#unit').value = unit.id;
 }
 async function enter() { await loadMe(); $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
+$('#menu').onclick = openMenu;
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); sessionStorage.setItem('u', unit.id); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };

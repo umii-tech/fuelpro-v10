@@ -62,3 +62,7 @@ No database change after 009. Replace the whole project, including public/app.js
 
 ## v18
 Back up, run `db/010_actor.sql` FIRST (safe to repeat), then deploy. The Reports screen fails without it. Footer must show v18.
+
+## v21: restore
+No migration. Backups made before v21 lack attendance, tank dips and meter resets: take a new one.
+Restore only into a new empty database (run schema.sql and every db/00*.sql first), with `tools/restore.py`. Then register, run `UPDATE owners SET org_id=<old org id> WHERE email=...;`, and set every staff PIN again.
