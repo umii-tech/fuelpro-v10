@@ -20,6 +20,7 @@ func Approve(w http.ResponseWriter, r *http.Request) {
 		Unit    int64  `json:"unit"`
 		ID      string `json:"id"`
 		Approve bool   `json:"approve"`
+		Back    bool   `json:"back"`
 		Note    string `json:"note"`
 	}
 	if r.Method == http.MethodGet {
@@ -53,11 +54,15 @@ func Approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := "rejected"
+	if q.Back {
+		status, q.Approve = "returned", false
+	}
 	if q.Approve {
 		status = "approved"
 	}
 	var raw []byte
-	err = tx.QueryRowContext(ctx, `UPDATE pending SET status=$1,decided_by=$2,note=$3,decided_at=now() WHERE id=$4 AND unit_id=$5 AND status='pending' AND ($6 OR staff_id<>$7) RETURNING input`, status, who.Name, q.Note, q.ID, q.Unit, who.Owner, who.Staff).Scan(&raw)
+	var submitted time.Time
+	err = tx.QueryRowContext(ctx, `UPDATE pending SET status=$1,decided_by=$2,note=$3,decided_at=now() WHERE id=$4 AND unit_id=$5 AND status='pending' AND ($6 OR staff_id<>$7) RETURNING input,created_at`, status, who.Name, q.Note, q.ID, q.Unit, who.Owner, who.Staff).Scan(&raw, &submitted)
 	if err != nil {
 		app.Fail(w, 409, "already decided, or it is your own shift")
 		return
@@ -68,11 +73,11 @@ func Approve(w http.ResponseWriter, r *http.Request) {
 			app.Internal(w, err)
 			return
 		}
-		if old, _ := app.Backdated(in.Date, time.Now()); old && !who.Owner {
+		if old, _ := app.Backdated(in.Date, submitted); old && !who.Owner {
 			app.Fail(w, 422, "only the owner can approve an old-dated shift")
 			return
 		}
-		if _, _, err = app.Settle(ctx, tx, in, who.Name); err != nil {
+		if _, _, err = app.Settle(ctx, tx, in, who.Name, submitted); err != nil {
 			app.Fail(w, 422, err.Error())
 			return
 		}

@@ -25,13 +25,15 @@ type acct struct {
 	ID       int64  `json:"id"`
 	Token    string `json:"token"`
 	Approve  bool   `json:"approve"`
+	Days     int    `json:"days"`
+	Reason   string `json:"reason"`
 }
 
 var plans = map[string]int{"basic": 1, "growth": 3, "pro": 5}
 
 const accountSQL = `SELECT json_build_object('org',(SELECT row_to_json(x) FROM (SELECT name,plan,station_limit,expires_at,expires_at<now() expired,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE id=$1) x),
  'payments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,o.name,p.plan,p.txn_ref,p.status,p.created_at FROM payments p JOIN orgs o ON o.id=p.org_id WHERE p.org_id=$1 OR $2 ORDER BY p.id DESC LIMIT 100) x),
- 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT name,plan,station_limit,expires_at,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE $2 ORDER BY id) x))`
+ 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE $2 ORDER BY id) x))`
 
 // Account handles owner sign-up, sign-in, subscription and the platform console.
 func Account(w http.ResponseWriter, r *http.Request) {
@@ -103,9 +105,26 @@ func Account(w http.ResponseWriter, r *http.Request) {
 	}
 	var res sql.Result
 	var err error
+	if q.Action == "password" {
+		if len(q.Password) < 10 || len(q.Password) > 72 {
+			app.Fail(w, 422, "password must be 10 or more characters")
+			return
+		}
+		// Changing the password signs out every device, including this one.
+		if _, err = db.ExecContext(ctx, `WITH o AS (UPDATE owners SET pass_hash=crypt($2,gen_salt('bf',10)) WHERE email=$1 RETURNING id) DELETE FROM owner_sessions WHERE owner_id IN (SELECT id FROM o)`, who.Name, q.Password); err != nil {
+			app.Internal(w, err)
+			return
+		}
+		app.JSON(w, 201, map[string]bool{"ok": true})
+		return
+	}
 	switch {
 	case q.Action == "pay" && plans[q.Plan] > 0 && len(q.Ref) >= 6:
 		res, err = db.ExecContext(ctx, `INSERT INTO payments(org_id,plan,txn_ref) VALUES($1,$2,$3)`, who.Org, q.Plan, q.Ref)
+	case q.Action == "term" && platform && len(q.Reason) >= 3 && q.Days >= 0 && q.Days <= 366:
+		// Days 0 suspends (read-only); otherwise the term is extended.
+		res, err = db.ExecContext(ctx, `UPDATE orgs SET expires_at=CASE WHEN $2=0 THEN now() ELSE greatest(expires_at,now())+make_interval(days=>$2) END,
+			platform_note=$3 WHERE id=$1`, q.ID, q.Days, who.Name+": "+q.Reason)
 	case q.Action == "decide" && platform:
 		// Status change and plan activation happen in one statement, once only.
 		res, err = db.ExecContext(ctx, `WITH p AS (UPDATE payments SET status=CASE WHEN $2 THEN 'approved' ELSE 'rejected' END,decided_at=now(),decided_by=$3 WHERE id=$1 AND status='pending' RETURNING org_id,plan)

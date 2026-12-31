@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -26,7 +27,7 @@ func Snapshot(ctx context.Context, tx *sql.Tx, in *Input) error {
 }
 
 // Settle posts a snapshotted shift. Errors are safe to show to the user.
-func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string) (sales, expected int64, err error) {
+func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted time.Time) (sales, expected int64, err error) {
 	raw, _ := json.Marshal(in)
 	var failed error
 	run := func(msg, q string, args ...any) {
@@ -82,7 +83,7 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string) (sales, exp
 	expected = Expected(in, sales)
 	run("save failed", `UPDATE shifts SET sales=$1,expected=$2,counted=$3 WHERE id=$4`, sales, expected, in.Counted, in.ID)
 	if in.Expense > 0 {
-		run("save failed", `INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,'shift expense',$2,$3)`, in.Unit, in.Expense, in.ID)
+		run("save failed", `INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,coalesce(nullif($4,''),'shift expense'),$2,$3)`, in.Unit, in.Expense, in.ID, strings.Trim(in.Head+": "+in.Note, ": "))
 	}
 	if expected != in.Counted {
 		run("save failed", `INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,'cash short/excess',$2,$3)`, in.Unit, expected-in.Counted, in.ID)
@@ -91,12 +92,21 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string) (sales, exp
 	run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref) VALUES($1,'cash',$2,'shift cash',$4),($1,'digital',$3,'shift digital',$4)`, in.Unit, in.Counted-in.Float, in.Digital, in.ID)
 	shiftType := in.ShiftType
 	if shiftType == "" {
-		shiftType = "day"
+		shiftType = "morning"
 	}
 	run("invalid shift type", `UPDATE shifts SET shift_type=$1 WHERE id=$2`, shiftType, in.ID)
-	old, dateErr := Backdated(in.Date, time.Now())
+	old, dateErr := Backdated(in.Date, submitted)
 	if dateErr != nil {
 		return 0, 0, dateErr
+	}
+	// A shift approved a day later still belongs to its own date.
+	if !old && failed == nil && in.Date != "" && in.Date != time.Now().In(karachi).Format(time.DateOnly) {
+		for _, q := range []string{`shifts SET created_at=$1 WHERE id=$2`, `ledger SET created_at=$1 WHERE shift_ref=$2`, `expenses SET created_at=$1 WHERE ref=$2`, `money SET created_at=$1 WHERE ref=$2`, `movements SET created_at=$1 WHERE ref=$2`} {
+			if _, e := tx.ExecContext(ctx, `UPDATE `+q, in.Date+" 12:00:00+05", in.ID); e != nil {
+				failed = errors.New("save failed")
+				break
+			}
+		}
 	}
 	if old && failed == nil {
 		// Old sales must not be priced at a newer rate.

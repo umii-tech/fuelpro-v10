@@ -37,6 +37,8 @@ type Input struct {
 	ShiftType  string  `json:"shift_type"`
 	Date       string  `json:"date"`
 	Reason     string  `json:"reason"`
+	Head       string  `json:"head"` // expense category
+	Note       string  `json:"note"` // expense description
 	Credits    []Entry `json:"credits"`
 	Recoveries []Entry `json:"recoveries"` // cash only
 	Payments   []Entry `json:"payments"`   // cash to suppliers

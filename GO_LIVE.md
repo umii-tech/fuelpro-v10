@@ -50,3 +50,9 @@ Back up, run `db/007_ops.sql`, deploy at once. Set tank capacity under Operation
 
 ## Upgrade to v10
 Back up, run `db/008_pos.sql`, deploy at once. Lube product sales are now entered in POS, not in Shift Wizard. POS cash posts straight to the cash account. Settle or reject any pending Lube shift before upgrading.
+
+## New install
+Run `db/schema.sql`, then every `db/00*.sql` file in number order.
+
+## Upgrade to v13
+Back up, run `db/009_fixes.sql` (safe to repeat), deploy at once. From v10: run 009 only if 008 is already applied.

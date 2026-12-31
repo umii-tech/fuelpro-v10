@@ -107,6 +107,12 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 			q.Account = "cash"
 		}
 		args = []any{q.Unit, q.Party, q.Type, q.Amount, q.Account}
+	case "discount":
+		if !who.Owner {
+			app.Fail(w, 404, "not found")
+			return
+		}
+		query, args = `UPDATE units SET discount_pct=$2 WHERE id=$1 AND $2 BETWEEN 0 AND 100`, []any{q.Unit, q.Amount}
 	case "limit":
 		query, args = `UPDATE units SET variance_limit=$2 WHERE id=$1 AND $2>=0`, []any{q.Unit, q.Amount}
 	case "party":

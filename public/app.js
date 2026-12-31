@@ -1,16 +1,43 @@
 try { if (localStorage.getItem('light')) document.documentElement.classList.add('light'); } catch {}
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const rs = p => 'Rs. ' + (p / 100).toLocaleString('en-PK', {minimumFractionDigits: 2});
+const rs = p => (p < 0 ? '-' : '') + 'Rs. ' + (Math.abs(p) / 100).toLocaleString('en-PK', {maximumFractionDigits: 2});
 const qty = v => v == null ? 'piped' : (v / 1000).toLocaleString();
-const when = d => new Date(d).toLocaleString('en-PK');
+const when = d => new Date(d).toLocaleString('en-PK', {dateStyle: 'medium', timeStyle: 'short'});
 const n = (v, k) => Math.round(Number(v || 0) * k);
 const sum = (a, k) => a.reduce((t, x) => t + x[k], 0);
 const KINDS = {fuel: ['Fuel', 'L'], cng: ['CNG', 'kg'], lube: ['Lube', 'pcs']};
 const manageOps = body => api('ops', {unit: unit.id, ...body});
 let ops, billing, queue, cash, opId = crypto.randomUUID(), hist, purchaseId = crypto.randomUUID();
 let token = sessionStorage.getItem('t'), me, unit, data, page, profile, saleId = crypto.randomUUID(), timer;
-const show = t => { $('#msg').textContent = t; clearTimeout(timer); timer = setTimeout(() => $('#msg').textContent = '', 8000); };
+const show = (t, bad) => {
+  const box = $('#msg'); clearTimeout(timer);
+  box.replaceChildren(...(t ? [el('span', {textContent: t})] : []));
+  box.classList.toggle('error', !!bad);
+  if (bad) box.append(el('button', {className: 'btn-line ml-2', textContent: 'Dismiss', onclick: () => box.replaceChildren()}));
+  else timer = setTimeout(() => box.replaceChildren(), 6000);
+};
+function ask(title, lines, {label = 'Confirm', tone = 'btn', reason = false} = {}) {
+  return new Promise(done => {
+    const why = el('input', {className: 'field', required: reason, minLength: 3});
+    const f = el('form', {method: 'dialog', className: 'space-y-3'}, el('h3', {className: 'text-lg font-bold', textContent: title}), ...lines.map(t => el('p', {textContent: t})),
+      ...(reason ? [el('label', {className: 'block'}, 'Reason *', why)] : []),
+      el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {type: 'button', className: 'btn-line', textContent: 'Cancel', onclick: () => d.close()}), el('button', {className: tone, textContent: label, value: 'yes'})));
+    const d = el('dialog', {className: 'modal'}, f);
+    d.onclose = () => { d.remove(); done(d.returnValue === 'yes' ? why.value.trim() || true : false); };
+    document.body.append(d); d.showModal();
+  });
+}
+const owed = (p, type) => (type === 'customer') === (p >= 0) ? rs(Math.abs(p)) : `Advance ${rs(Math.abs(p))} (check)`;
+const pill = t => el('span', {className: 'pill pill-' + t, textContent: t});
+const litres = i => (i.lines || []).reduce((t, l) => t + l.closing - l.opening - l.test, 0);
+const value = (q, price) => Math.round(q * price / 1000);
+function totals(i) {
+  const add = a => (a || []).reduce((t, e) => t + e.amount, 0);
+  const sale = (i.lines || []).reduce((t, l) => t + value(l.closing - l.opening - l.test, l.price), 0) + (i.items || []).reduce((t, x) => t + value(x.qty, x.price), 0);
+  const expected = i.float + sale + add(i.recoveries) - add(i.credits) - add(i.payments) - i.digital - i.expense;
+  return {sale, expected, variance: i.counted - expected};
+}
 
 async function api(path, body) {
   const r = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || ''}, body: body && JSON.stringify(body)});
@@ -20,20 +47,26 @@ async function api(path, body) {
 }
 const manage = body => api('manage', {unit: unit?.id, ...body});
 const input = (name, label, type = 'number', required = true, value = '') =>
-  el('label', {className: 'block'}, label, el('input', {name, type, required, step: 'any', min: 0, value, className: 'field'}));
+  el('label', {className: 'block'}, label + (required ? ' *' : ''), eye(el('input', {name, type, required, step: 'any', min: 0, value, className: 'field', inputMode: type === 'number' ? 'decimal' : ''})));
+function eye(i) {
+  if (i.type !== 'password') return i;
+  const b = el('button', {type: 'button', className: 'btn-line', textContent: 'Show'});
+  b.onclick = () => { i.type = i.type === 'password' ? 'text' : 'password'; b.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
+  return el('span', {className: 'flex gap-2'}, i, b);
+}
 const select = (name, label, rows, value = '', required = true) => {
   const s = el('select', {name, required, className: 'field'}, el('option', {value: '', textContent: 'Choose'}), ...rows.map(r => el('option', {value: r.id, textContent: r.name})));
   s.value = value;
   return el('label', {className: 'block'}, label, s);
 };
 function form(title, fields, save) {
-  const button = el('button', {className: 'btn', textContent: 'Save'});
+  const button = el('button', {className: 'btn', textContent: title});
   const f = el('form', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}), ...fields, button);
   f.onsubmit = async e => {
-    e.preventDefault(); button.disabled = true;
-    try { const note = await save(Object.fromEntries(new FormData(f)), f); await refresh(); show(note || 'Saved'); }
-    catch (err) { show(err.message); }
-    button.disabled = false;
+    e.preventDefault(); button.disabled = true; button.classList.add('busy');
+    try { const note = await save(Object.fromEntries(new FormData(f)), f); await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
+    catch (err) { show(err.message, true); }
+    button.disabled = false; button.classList.remove('busy');
   };
   return f;
 }
@@ -47,7 +80,7 @@ function rows(key, label, type) {
   const box = el('div', {className: 'space-y-2'});
   const add = () => box.append(el('div', {className: 'grid grid-cols-2 gap-2 ' + key}, select('', label, of(type), '', false), input('', 'Amount', 'number', false)));
   add();
-  return el('div', {}, box, el('button', {type: 'button', className: 'underline py-2', textContent: 'Add another ' + label.toLowerCase(), onclick: add}));
+  return el('div', {}, box, el('button', {type: 'button', className: 'btn-add', textContent: 'Add another ' + label.toLowerCase(), onclick: add}));
 }
 const entries = (f, key) => [...f.querySelectorAll('.' + key)].map(r => ({party_id: Number(r.querySelector('select').value), amount: n(r.querySelector('input').value, 100)})).filter(e => e.party_id || e.amount);
 
@@ -70,73 +103,114 @@ const REPORTS = {
   supplier: ['Supplier khata change', 'amount', ['Time', 'Supplier', 'Entry', 'Amount'], r => [r.name, r.note, r.amount]],
   money: ['Money movement', 'amount', ['Time', 'Account', 'Entry', 'Amount'], r => [r.account, r.note, r.amount]],
 };
+const more = (label, content) => el('details', {}, el('summary', {className: 'btn-line inline-block cursor-pointer', textContent: label}), content);
+const theme = () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} };
+const ICONS = {Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 11l9-8 9 8v10H3z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01'};
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+  for (const [k, v] of Object.entries({viewBox: '0 0 24 24', width: 22, height: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round'})) svg.setAttribute(k, v);
+  path.setAttribute('d', ICONS[name]); svg.append(path); return svg;
+}
+const waiting = () => me.role === 'salesman' ? 0 : me.pending[unit?.id] || 0;
+function bottomNav() {
+  const all = names(), main = (me.role === 'salesman' ? ['Shift Wizard', 'My record', 'Settings'] : ['Dashboard', 'Approvals', 'Accounts', 'Customers']).filter(p => all.includes(p));
+  const item = (p, onclick) => el('button', {className: p === page ? 'active' : '', onclick}, icon(p), el('span', {textContent: p === 'My record' ? 'Record' : p === 'Shift Wizard' ? 'Shift' : p}), ...(p === 'Approvals' && waiting() ? [el('i', {className: 'badge', textContent: waiting()})] : []));
+  const rest = all.filter(p => !main.includes(p));
+  $('#bottom').replaceChildren(...main.map(p => item(p, () => go(p))), ...(rest.length ? [item('More', () => {
+    const d = el('dialog', {className: 'modal sheet'});
+    d.append(...rest.map(p => el('button', {className: 'btn-line w-full mb-2', textContent: p, onclick: () => { d.close(); go(p); }})), el('button', {className: 'btn w-full', textContent: 'Close', onclick: () => d.close()}));
+    d.onclose = () => d.remove(); document.body.append(d); d.showModal();
+  })] : []));
+}
+let onDate = '';
 const pages = {
   Reports: () => {
     const [title, , heads, cells] = REPORTS[detail];
     const money = v => typeof v === 'number' ? v / 100 : v;
     const rows = report[detail].map(r => [when(r.created_at), ...cells(r).map(money)]);
     const pick = el('form', {className: 'card grid grid-cols-2 gap-2'}, input('from', 'From', 'date', true, range.from), input('to', 'To', 'date', true, range.to), el('button', {className: 'btn col-span-2', textContent: 'Show'}));
-    pick.onsubmit = e => { e.preventDefault(); range = Object.fromEntries(new FormData(pick)); refresh().catch(x => show(x.message)); };
+    pick.onsubmit = e => { e.preventDefault(); range = Object.fromEntries(new FormData(pick)); refresh().catch(x => show(x.message, true)); };
     return [pick, el('div', {className: 'grid grid-cols-2 lg:grid-cols-3 gap-3'}, ...Object.entries(REPORTS).map(([k, [label, key]]) =>
         el('button', {className: 'card text-left' + (k === detail ? ' ring-2 ring-white' : ''), onclick: () => { detail = k; render(); }}, el('p', {textContent: label}), el('p', {className: 'font-bold break-words', textContent: rs(sum(report[k], key))})))),
       el('button', {className: 'btn', textContent: 'Download CSV', onclick: () => saveCsv(`${detail}_${range.from}_${range.to}.csv`, heads, rows)}),
       table(title, heads, rows)];
   },
-  'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales'))], ['Variance today', rs(sum(data, 'variance'))], ['Customers owe', rs(sum(data, 'receivable'))], ['Owed to suppliers', rs(sum(data, 'payable'))]]),
-    el('div', {className: 'grid md:grid-cols-3 gap-3'}, ...data.map(u => list(`${u.station}: ${KINDS[u.kind][0]}`, [`Sales ${rs(u.sales)}`, `Variance ${rs(u.variance)}`, `Shifts to check: ${u.flagged}`, `Udhaar ${rs(u.receivable)}`, `Payable ${rs(u.payable)}`]))),
-    form('Add station', [input('name', 'Station name', 'text')], async v => { await manage({action: 'station', name: v.name}); await loadMe(); })],
-  Dashboard: () => [stats([['Recent sales', rs(sum(data.shifts.filter(s => !s.reversed), 'sales'))], ['Customers owe', rs(sum(of('customer'), 'balance'))], ['Suppliers', rs(sum(of('supplier'), 'balance'))], ['Staff', String(of('staff').length)]]),
+  'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales'))], ['Variance today', rs(sum(data, 'variance'))], ['Customers owe', rs(sum(data, 'receivable'))], [sum(data, 'payable') < 0 ? 'Supplier advance (check)' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable')))]]),
+    el('div', {className: 'grid md:grid-cols-3 gap-3'}, ...data.map(u => list(`${u.station}: ${KINDS[u.kind][0]}`, [`Sales ${rs(u.sales)}`, `Variance ${rs(u.variance)}`, `Shifts to check: ${u.flagged}`, `Udhaar ${rs(u.receivable)}`, u.payable < 0 ? `Supplier advance ${rs(-u.payable)}` : `Payable ${rs(u.payable)}`]))),
+    more('+ New station', form('Add station', [input('name', 'Station name', 'text')], async v => { await manage({action: 'station', name: v.name}); await loadMe(); }))],
+  Dashboard: () => [stats([['Recent sales', rs(sum(data.shifts.filter(s => !s.reversed), 'sales'))], ['Customers owe', rs(sum(of('customer'), 'balance'))], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance')))], ['Staff', String(of('staff').length)], ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today)]] : [])]),
     list('Recent shifts', data.shifts.slice(0, 20).map(shiftRow)),
-    el('button', {className: 'btn', textContent: 'Download shifts (CSV)', onclick: csv}),
-    form('Reverse a wrong shift', [select('id', 'Shift', data.shifts.filter(s => !s.reversed).map(s => ({id: s.id, name: `${when(s.created_at)} ${s.staff} ${rs(s.sales)}`}))), input('reason', 'Reason', 'text')],
-      async v => { await api('reverse', {unit: unit.id, id: v.id, reason: v.reason}); return 'Shift reversed. Enter the correct shift now.'; })],
+    el('button', {className: 'btn', textContent: 'Download shifts (CSV)', onclick: csv})],
   'Shift Wizard': () => {
     const lube = unit.kind === 'lube', u = KINDS[unit.kind][1];
     const reads = lube ? [el('p', {textContent: 'Record product sales in POS. Do not include POS cash in counted cash here.'})]
       : data.nozzles.flatMap(z => [input('c' + z.id, `${z.name} closing (opening ${qty(z.reading)} ${u}, ${rs(z.price)})`), input('t' + z.id, `${z.name} test ${u}`, 'number', false)]);
     const who = me.role === 'salesman' ? me.staff : '';
     const prev = data.shifts.find(s => !s.reversed);
-    return [...(prev && me.role !== 'salesman' ? [list('Last counted cash', [rs(prev.counted)])] : []), form('Shift', [select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads,
-      input('float', 'Opening cash', 'number', false), input('digital', 'Digital and card', 'number', false), input('expense', 'Cash expenses', 'number', false),
-      rows('u', 'Udhaar customer', 'customer'), rows('r', 'Recovery customer', 'customer'), rows('s', 'Supplier payment', 'supplier'), input('counted', 'Counted cash'),
-      select('shift_type', 'Shift', [{id: 'day', name: 'Day'}, {id: 'night', name: 'Night'}], 'day'), input('date', 'Shift date', 'date', true, day()), input('reason', 'Reason, only for an old date', 'text', false)], async (v, f) => {
-      const r = await api('shifts', {id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
+    const head = t => el('h3', {className: 'font-bold pt-2', textContent: t});
+    const sticky = el('div', {className: 'sticky-sum', role: 'status'});
+    const shift = form(me.role === 'salesman' ? 'Send for approval' : 'Save and post', [head('1. Meters'), select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads, head('2. Cash'),
+      input('float', 'Opening cash', 'number', false), input('digital', 'Digital and card', 'number', false), input('expense', 'Cash expenses (Rs.)', 'number', false), input('note', 'Expense description, required with an expense', 'text', false), select('head', 'Expense category', ['tea and food', 'electricity', 'repair', 'transport', 'cleaning', 'other'].map(x => ({id: x, name: x})), '', false),
+      head('3. Udhaar and recovery'), rows('u', 'Udhaar customer', 'customer'), rows('r', 'Recovery customer', 'customer'), rows('s', 'Supplier payment', 'supplier'), head('4. Count and review'), input('counted', 'Counted cash (Rs.)'),
+      select('shift_type', 'Shift', ['morning', 'evening', 'night'].map(x => ({id: x, name: x})), 'morning'), input('date', 'Shift date', 'date', true, day()), input('reason', 'Reason, only for an old date', 'text', false)], async (v, f) => {
+      const sold = lube ? 0 : data.nozzles.reduce((t, z) => t + n(v['c' + z.id], 1000) - z.reading - n(v['t' + z.id], 1000), 0);
+      if (!await ask('Review shift', [`${v.date}, ${v.shift_type}`, `Litres/kg: ${qty(sold)}`, document.querySelector('.sticky-sum').textContent, `Counted Rs. ${v.counted}`], {label: me.role === 'salesman' ? 'Send for approval' : 'Save and post'})) throw Error('Not submitted. Check the entries.');
+      const r = await api('shifts', {note: v.note, head: v.head, id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
         lines: lube ? [] : data.nozzles.map(z => ({nozzle_id: z.id, opening: z.reading, closing: n(v['c' + z.id], 1000), test: n(v['t' + z.id], 1000)})),
         items: [],
         float: n(v.float, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
         credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')});
       saleId = crypto.randomUUID();
       return r.pending ? 'Manager کی منظوری کے لیے بھیج دی گئی' : `Settled. Sales ${rs(r.sales)}, variance ${rs(r.variance)}`;
-    })];
+    });
+    shift.querySelector('button.btn').before(sticky);
+    shift.oninput = () => {
+      const v = Object.fromEntries(new FormData(shift));
+      const i = {lines: lube ? [] : data.nozzles.map(z => ({opening: z.reading, closing: v['c' + z.id] ? n(v['c' + z.id], 1000) : z.reading, test: n(v['t' + z.id], 1000), price: z.price})),
+        float: n(v.float, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100), credits: entries(shift, 'u'), recoveries: entries(shift, 'r'), payments: entries(shift, 's')};
+      const t = totals(i), tone = t.variance === 0 ? 'good' : t.variance < 0 ? 'short' : 'over';
+      sticky.replaceChildren(el('span', {textContent: `${qty(litres(i))} ${u} · Sale ${rs(t.sale)} · Expected ${rs(t.expected)}`}),
+        el('b', {className: v.counted ? tone : '', textContent: v.counted ? `Counted ${rs(i.counted)} · ${t.variance === 0 ? 'Balanced' : t.variance < 0 ? 'Short' : 'Excess'} ${rs(Math.abs(t.variance))}` : 'Count cash to see variance'}));
+    };
+    shift.oninput();
+    return [...(prev && me.role !== 'salesman' ? [list('Last counted cash', [rs(prev.counted)])] : []), shift];
   },
   Subscription: () => {
     const o = billing.org;
-    const decide = (id, approve) => async () => { try { await api('account', {action: 'decide', id, approve}); await refresh(); show('Saved'); } catch (e) { show(e.message); } };
+    const decide = (id, approve) => async () => { try { await api('account', {action: 'decide', id, approve}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); } };
     return [stats([['Plan', o.plan], ['Stations', `${o.stations} of ${o.station_limit}`], [o.expired ? 'Expired' : 'Valid until', new Date(o.expires_at).toLocaleDateString('en-PK')]]),
       list('Monthly plans', ['Basic: 1 station, Rs. 1,999', 'Growth: 3 stations, Rs. 4,499', 'Pro: 5 stations, Rs. 7,499', 'Pay by Easypaisa or bank, then send the transaction ID below. Enterprise: 0316-8432329']),
       form('Payment request', [select('plan', 'Plan', ['basic', 'growth', 'pro'].map(x => ({id: x, name: x}))), input('ref', 'Transaction ID', 'text')], async v => { await api('account', {action: 'pay', plan: v.plan, ref: v.ref}); return 'Payment pending approval'; }),
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${p.plan}, ${p.txn_ref}, ${p.status}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
-      ...(me.platform ? [table('Organizations', ['Name', 'Plan', 'Stations', 'Limit', 'Expires'], billing.orgs.map(x => [x.name, x.plan, String(x.stations), String(x.station_limit), when(x.expires_at)]))] : [])];
+      ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
+        el('div', {className: 'grid grid-cols-2 gap-2'}, ...[['Extend 30 days', 30, 'btn'], ['Suspend', 0, 'btn-bad']].map(([label, days, tone]) => el('button', {className: tone, textContent: label, onclick: async () => {
+          const reason = await ask(`${label}: ${x.name}?`, [], {label, tone, reason: true});
+          if (!reason) return;
+          try { await api('account', {action: 'term', id: x.id, days, reason}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
+        }})))])) : [])];
   },
   Approvals: () => queue.length ? queue.map(s => {
     const i = s.input, name = id => data.parties.find(p => p.id === id)?.name || id;
-    const decide = approve => async () => {
-      try { await api('approve', {unit: unit.id, id: s.id, approve, note: reason.value}); await refresh(); show(approve ? 'Approved' : 'Rejected'); } catch (e) { show(e.message); }
+    const t = totals(i);
+    const decide = (approve, back = false) => async () => {
+      const answer = await ask(back ? 'Send this shift back?' : approve ? 'Approve this shift?' : 'Reject this shift?', [`${s.staff}, ${i.date || when(s.created_at)}`, `Litres/kg: ${qty(litres(i))}`, `Sale ${rs(t.sale)}`, `Variance ${rs(t.variance)}`],
+        {label: back ? 'Send back' : approve ? 'Approve shift' : 'Reject shift', tone: back ? 'btn-warn' : approve ? 'btn' : 'btn-bad', reason: !approve});
+      if (!answer) return;
+      try { await api('approve', {unit: unit.id, id: s.id, approve, back, note: approve ? '' : answer}); await loadMe(); await refresh(); show(back ? 'Sent back to salesman' : approve ? 'Shift approved and posted' : 'Shift rejected'); } catch (e) { show(e.message, true); }
     };
-    const reason = el('input', {className: 'field', placeholder: 'Reason (needed to reject)', ariaLabel: 'Reason'});
-    return list(`${s.staff}, ${when(s.created_at)}`, [`${i.shift_type || 'day'} shift, ${i.date || ''} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
-      ...(i.items || []).map(x => `${data.items.find(z => z.id === x.item_id)?.name}: ${qty(x.qty)}`),
-      `Float ${rs(i.float)}, digital ${rs(i.digital)}, expense ${rs(i.expense)}, counted ${rs(i.counted)}`,
-      ...[['Udhaar', i.credits], ['Recovery', i.recoveries], ['Payment', i.payments]].flatMap(([t, a]) => (a || []).map(e => `${t} ${name(e.party_id)}: ${rs(e.amount)}`)),
-      reason, el('div', {className: 'flex gap-2'}, el('button', {className: 'btn', textContent: 'Approve', onclick: decide(true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(false)}))]);
+    return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${i.shift_type || 'day'} shift, ${i.date || ''} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
+      `Sale ${rs(t.sale)}, expected ${rs(t.expected)}, counted ${rs(i.counted)}, variance ${rs(t.variance)}`,
+      `Float ${rs(i.float)}, digital ${rs(i.digital)}, expense ${rs(i.expense)}`,
+      ...[['Udhaar', i.credits], ['Recovery', i.recoveries], ['Payment', i.payments]].flatMap(([k, a]) => (a || []).map(e => `${k} ${name(e.party_id)}: ${rs(e.amount)}`)),
+      el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {className: 'btn', textContent: 'Approve', onclick: decide(true)}), el('button', {className: 'btn-bad', textContent: 'Reject', onclick: decide(false)}), el('button', {className: 'btn-warn col-span-2', textContent: 'Send back', onclick: decide(false, true)}))]);
   }) : [list('Pending shifts', [])],
   Accounts: () => {
     const acc = ['cash', 'bank', 'digital', 'safe'].map(a => ({id: a, name: a}));
-    const act = (title, action, fields) => form(title, [...fields, input('amount', 'Amount (Rs.)')].map(x => x), async v => {
+    const act = (title, action, fields) => more(title, form(title, [...fields, input('amount', 'Amount (Rs.)')].map(x => x), async v => {
       await api('money', {id: opId, unit: unit.id, action, party: Number(v.party || 0), from: v.from || '', to: v.to || '', reason: v.reason || '', amount: n(v.amount, 100)});
       opId = crypto.randomUUID();
-    });
+    }));
     const who = t => select('party', t, of(t));
     return [stats(acc.map(a => [a.name, rs(cash.balances[a.id] || 0)])),
       act('Transfer between accounts', 'transfer', [select('from', 'From', acc), select('to', 'To', acc), input('reason', 'Reason', 'text')]),
@@ -144,14 +218,14 @@ const pages = {
       act('Receive from customer', 'receive', [who('customer'), select('to', 'Received in', acc)]),
       ...(me.owner ? [act('Customer opening udhaar', 'open_party', [who('customer')]), act('Supplier opening payable', 'open_party', [who('supplier')]),
         act('Account opening balance', 'open_account', [select('to', 'Account', acc)]), act('Credit limit (0 = none)', 'limit', [who('customer')])] : []),
-      table('Udhaar aging', ['Customer', 'Balance', 'Over 30 days', 'Over 60 days', 'Limit'], cash.aging.map(a => [a.name, rs(a.balance), rs(a.over30), rs(a.over60), a.credit_limit ? rs(a.credit_limit) : '-'])),
-      table('Account history', ['Date', 'Account', 'Entry', 'Amount'], cash.entries.map(e => [when(e.created_at), e.account, e.note, rs(e.amount)]))];
+      table('Udhaar aging', ['Customer', 'Balance', '0-30 days', '31-60 days', '60+ days', 'Limit'], cash.aging.map(a => [a.name, owed(a.balance, 'customer'), rs(Math.max(a.balance - a.over30, 0)), rs(a.over30 - a.over60), rs(a.over60), a.credit_limit ? rs(a.credit_limit) : '-'])),
+      table('Account history', ['Date', 'Account', 'Entry', 'Amount', 'Balance after'], (left => cash.entries.map(e => { const after = left[e.account] || 0; left[e.account] = after - e.amount; return [when(e.created_at), e.account, e.note, rs(e.amount), rs(after)]; }))({...cash.balances}))];
   },
   POS: () => {
     const box = el('div', {className: 'space-y-2'});
     const add = () => box.append(el('div', {className: 'grid grid-cols-2 gap-2 pos'}, select('', 'Product', data.items, '', false), input('', 'Quantity', 'number', false)));
     add();
-    const sale = form('Counter sale', [box, el('button', {type: 'button', className: 'underline py-2', textContent: 'Add product', onclick: add}), input('discount', 'Discount (Rs.)', 'number', false),
+    const sale = form('Counter sale', [box, el('button', {type: 'button', className: 'btn-add', textContent: 'Add product', onclick: add}), input('discount', 'Discount (Rs.)', 'number', false),
       select('customer', 'Udhaar customer (empty if paid now)', of('customer'), '', false), select('account', 'Paid into', ['cash', 'digital', 'bank'].map(x => ({id: x, name: x})), 'cash')], async (v, f) => {
       const items = [...f.querySelectorAll('.pos')].map(r => ({item_id: Number(r.querySelector('select').value), qty: n(r.querySelector('input').value, 1000)})).filter(x => x.item_id || x.qty);
       const r = await manageOps({action: 'sale', sale: {id: saleId, customer: Number(v.customer || 0), account: v.account, discount: n(v.discount, 100), items}});
@@ -174,8 +248,8 @@ const pages = {
         table('Dip history', ['Date', 'Tank', 'Measured', 'Book', 'Difference', 'By'], ops.dips.map(d => [when(d.created_at), d.item, qty(d.measured), qty(d.book), qty(d.measured - d.book), d.actor]))]),
       ...(me.owner && unit.kind !== 'lube' ? [form('Meter reset or replacement', [select('id', 'Nozzle', data.nozzles), input('value', 'New meter reading'), input('text', 'Reason', 'text')], v => send('reset', v, n(v.value, 1000))),
         table('Meter resets', ['Date', 'Nozzle', 'Old', 'New', 'Reason', 'By'], ops.resets.map(x => [when(x.created_at), x.name, qty(x.old_reading), qty(x.new_reading), x.reason, x.actor]))] : []),
-      form('Attendance', [select('id', 'Staff', of('staff')), input('day', 'Date', 'date', true, day()), select('text', 'Status', ['present', 'late', 'absent'].map(x => ({id: x, name: x})), 'present')], v => send('attendance', v, 0)),
-      table('Attendance this month', ['Staff', 'Present', 'Late', 'Absent'], ops.attendance.map(a => [a.name, String(a.present), String(a.late), String(a.absent)]))];
+      form('Attendance', [select('id', 'Staff', of('staff')), input('day', 'Date', 'date', true, day()), select('text', 'Status', ['present', 'late', 'half_day', 'leave', 'absent'].map(x => ({id: x, name: x})), 'present')], v => send('attendance', v, 0)),
+      table('Attendance this month', ['Staff', 'Present', 'Late', 'Half day', 'Leave', 'Absent'], ops.attendance.map(a => [a.name, ...[a.present, a.late, a.half, a.leave, a.absent].map(String)]))];
   },
   Stock: () => [table('Current stock', ['Product', 'Stock', 'Avg cost', 'Sale rate', 'Margin', 'Stock value at cost'],
     data.items.map(i => [i.name, qty(i.stock), i.cost ? rs(i.cost) : 'not set', rs(i.price), i.cost ? rs(i.price - i.cost) : '-', i.cost && i.stock != null ? rs(i.stock * i.cost / 1000) : '-'])),
@@ -205,7 +279,15 @@ const pages = {
       const p = data.parties.find(x => x.id == e.target.value);
       statement.replaceChildren(...(p ? [table(`${p.name}: balance ${rs(p.balance)}`, ['Date', 'Entry', 'Amount'], hist.ledger.filter(l => l.party_id === p.id).map(l => [when(l.created_at), l.note, rs(l.amount)]))] : []));
     };
-    return [stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(hist.spent)], [hist.gross >= hist.spent ? 'Net profit' : 'Net loss', rs(hist.gross - hist.spent)], ['Sales without cost', String(hist.uncosted)], ['Rate gain or loss, listed changes', rs(sum(hist.rates.map(h => ({v: (h.stock || 0) * (h.new_price - h.old_price) / 1000})), 'v'))]]),
+    const filter = el('input', {type: 'date', className: 'field', ariaLabel: 'Show one date', value: onDate, onchange: e => { onDate = e.target.value; render(); }});
+    return [el('label', {className: 'block'}, 'Date (empty shows recent)', filter),
+      list('Shifts', data.shifts.filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row'}, el('p', {textContent: `${when(x.created_at)} · ${x.staff}`}), el('p', {textContent: `Sale ${rs(x.sales)}, variance ${rs(x.variance)}`}), pill(x.reversed ? 'reversed' : 'approved'),
+        ...(x.reversed ? [] : [el('button', {className: 'btn-bad', textContent: 'Reverse shift', onclick: async () => {
+          const reason = await ask('Reverse this shift?', [`${x.staff}, ${when(x.created_at)}`, `Sale ${rs(x.sales)}`, `Counted ${rs(x.counted)}`, `Variance ${rs(x.variance)}`], {label: 'Reverse shift', tone: 'btn-bad', reason: true});
+          if (!reason) return;
+          try { await api('reverse', {unit: unit.id, id: x.id, reason}); await refresh(); show('Shift reversed'); } catch (e) { show(e.message, true); }
+        }})])))),
+stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(hist.spent)], [hist.gross >= hist.spent ? 'Net profit' : 'Net loss', rs(hist.gross - hist.spent)], ['Sales without cost', String(hist.uncosted)], ['Rate gain or loss, listed changes', rs(sum(hist.rates.map(h => ({v: (h.stock || 0) * (h.new_price - h.old_price) / 1000})), 'v'))]]),
       el('div', {className: 'card'}, pick, statement),
       table('Rate changes', ['Date', 'Product', 'Old', 'New', 'Stock then', 'Gain or loss on stock', 'New margin', 'By'],
         hist.rates.map(h => [when(h.created_at), h.item, rs(h.old_price), rs(h.new_price), qty(h.stock), h.stock == null ? '-' : rs(h.stock * (h.new_price - h.old_price) / 1000), h.cost ? rs(h.new_price - h.cost) : '-', h.actor])),
@@ -215,7 +297,7 @@ const pages = {
   Customers: () => party('customer'), Suppliers: () => party('supplier'),
   Staff: () => {
     const p = of('staff').find(x => x.id === profile);
-    if (!p) return [list('Staff', of('staff').map(s => el('button', {className: 'block w-full text-left underline py-2', textContent: `${s.name} (ID ${s.id}, ${s.role}${s.active ? '' : ', disabled'})`, onclick: () => { profile = s.id; render(); }}))),
+    if (!p) return [list('Staff', of('staff').map(s => el('button', {className: 'btn-line w-full text-left', textContent: `${s.name} (ID ${s.id}, ${s.role}${s.active ? '' : ', disabled'})`, onclick: () => { profile = s.id; render(); }}))),
       form('Add staff profile', staffFields(), async v => { const r = await saveStaff(v); return `Saved. Login Staff ID is ${r.staff_id}`; })];
     const mine = data.shifts.filter(s => s.staff_id === p.id);
     return [el('button', {className: 'btn', textContent: 'Back to staff', onclick: () => { profile = 0; render(); }}),
@@ -228,23 +310,28 @@ const pages = {
           document.body.append(el('div', {className: 'slip'}, ...[`${unit.station}: salary slip, ${new Date().toLocaleDateString('en-PK', {month: 'long', year: 'numeric'})}`, `Name: ${p.name} (ID ${p.id})`,
             `Monthly salary: ${rs(p.salary)}`, `Paid and advances this month: ${rs(p.paid)}`, `Remaining: ${rs(p.salary - p.paid)}`, `Present ${a.present}, late ${a.late}, absent ${a.absent}`, 'Signature: ______________', 'Developed by Umar Tech Studio · 0316-8432329'].map(t => el('p', {textContent: t}))));
           print();
-        } catch (e) { show(e.message); }
+        } catch (e) { show(e.message, true); }
       }}),
       list(`${p.name}: shifts`, mine.map(shiftRow)), list('Audit trail', data.audit.filter(a => a.staff_id === p.id).map(a => `${when(a.created_at)} ${a.detail} (by ${a.actor})`)),
       form('Edit profile', [...staffFields(p), input('reason', 'Reason, needed if PIN changes', 'text', false), select('active', 'Account', [{id: '1', name: 'Active'}, {id: '0', name: 'Disabled'}], p.active ? '1' : '0')], v => saveStaff(v, {party: p.id, active: v.active === '1'}))];
   },
-  'My record': () => [list('Shift requests', data.requests.map(r => `${when(r.created_at)}: ${r.status}${r.decided_at ? ' by ' + r.decided_by + ', ' + when(r.decided_at) : ''} ${r.note}`)), list('My shifts', data.shifts.map(shiftRow))],
+  'My record': () => [list('Shift requests', data.requests.map(r => el('div', {className: 'row'}, el('p', {textContent: `${when(r.created_at)}${r.decided_at ? ' · ' + r.decided_by : ''} ${r.note}`}), pill(r.status)))), list('My shifts', data.shifts.map(shiftRow))],
   Settings: () => [...(me.staff ? [form('Change my PIN', [input('pin', 'New PIN', 'password')], async v => { await manage({action: 'mypin', pin: v.pin}); return 'PIN changed'; })] : []),
     ...(me.role === 'salesman' ? [] : [
       ...(me.owner ? [form('Station name', [input('name', 'Name', 'text', true, unit.station)], async v => { await manage({action: 'rename', name: v.name}); await loadMe(); })] : []),
       form('Cash variance limit', [input('limit', 'Flag shifts above (Rs.)', 'number', true, unit.variance_limit / 100)], async v => { await manage({action: 'limit', amount: n(v.limit, 100)}); await loadMe(); }),
+      ...(me.owner && unit.kind === 'lube' ? [form('Salesman discount limit', [input('pct', 'Percent', 'number', true, unit.discount_pct)], async v => { await manage({action: 'discount', amount: Math.round(Number(v.pct))}); await loadMe(); })] : []),
       form('Product and rate', [input('name', 'Product name (same name changes the rate)', 'text'), input('price', 'Sale rate (Rs.)'), input('cost', 'Purchase cost of existing stock', 'number', false), ...(unit.kind === 'cng' ? [] : [input('qty', 'Opening stock, new product only', 'number', false)])],
         v => manage({action: 'item', name: v.name, price: n(v.price, 100), qty: n(v.qty, 1000), amount: n(v.cost, 100)})),
       ...(unit.kind === 'lube' ? [] : [form('Add nozzle', [input('name', 'Nozzle name', 'text'), select('item', 'Product', data.items), input('qty', 'Meter reading')],
         v => manage({action: 'nozzle', name: v.name, item: Number(v.item), qty: n(v.qty, 1000)}))])]),
-    ...(me.owner ? [el('button', {className: 'btn mr-2', textContent: 'Download backup', onclick: () => api('report?backup=1').then(d => download(`fuelpro-backup-${day()}.json`, 'application/json', JSON.stringify(d))).catch(e => show(e.message))})] : []),
-    el('button', {className: 'btn mr-2', textContent: 'Light / Dark', onclick: () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} }}),
-    el('button', {className: 'btn', textContent: 'Sign out', onclick: async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); }})],
+    ...(me.owner ? [el('button', {className: 'btn-line mr-2', textContent: 'Download backup', onclick: () => api('report?backup=1').then(d => download(`fuelpro-backup-${day()}.json`, 'application/json', JSON.stringify(d))).catch(e => show(e.message, true))})] : []),
+    el('button', {className: 'btn-line mr-2', textContent: 'Light / Dark', onclick: () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} }}),
+    ...(me.owner ? [more('Change password', form('Change password and sign out all devices', [input('password', 'New password, 10+ characters', 'password')], async v => { await api('account', {action: 'password', password: v.password}); sessionStorage.clear(); location.reload(); }))] : []),
+    ...(me.owner ? [more('Restore preview (view only, nothing is restored)', el('input', {type: 'file', accept: '.json', className: 'field', ariaLabel: 'Backup file', onchange: async e => {
+      try { const d = JSON.parse(await e.target.files[0].text()); e.target.after(list('Records in this file', Object.entries(d).map(([k, v]) => `${k}: ${v.length}`))); } catch { show('Not a FuelPro backup file', true); }
+    }}))] : []),
+    el('button', {className: 'btn-line', textContent: 'Sign out', onclick: async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); }})],
 };
 function download(name, type, text) {
   el('a', {href: URL.createObjectURL(new Blob([text], {type})), download: name}).click();
@@ -255,20 +342,37 @@ function saveCsv(name, heads, rows) {
 }
 const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Reversed'], data.shifts.map(s => [when(s.created_at), s.staff, s.entered_by, s.sales / 100, s.variance / 100, s.reversed ? 'yes' : '']));
 function table(title, heads, rows) {
-  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map(c => el(tag, {className: 'whitespace-nowrap p-2 text-left', textContent: c})));
+  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { const td = el(tag, {className: 'p-2 text-left'}, c); td.dataset.label = heads[i]; return td; }));
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
-    rows.length ? el('div', {className: 'overflow-x-auto'}, el('table', {className: 'w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : el('p', {textContent: 'Nothing yet'}));
+    rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : el('p', {textContent: 'Nothing yet'}));
 }
-const party = type => [list(type === 'customer' ? 'Customers' : 'Suppliers', of(type).map(p => `${p.name} ${p.phone}: ${rs(p.balance)}`)),
-  form('Add ' + type, [input('name', 'Name', 'text'), input('phone', 'Phone', 'tel', false)], v => manage({action: 'party', type, name: v.name, phone: v.phone})),
-  form('Edit ' + type, [select('party', 'Record', of(type)), input('name', 'Correct name', 'text'), input('phone', 'Phone', 'tel', false)], v => manage({action: 'editparty', party: Number(v.party), name: v.name, phone: v.phone}))];
+function party(type) {
+  const label = type === 'customer' ? 'Customers' : 'Suppliers';
+  const p = of(type).find(x => x.id === profile);
+  if (p) {
+    const owes = p.balance === 0 ? 'Settled' : (type === 'customer') === (p.balance > 0) ? 'Owes you' : 'You owe';
+    return [el('button', {className: 'btn-line', textContent: 'Back to ' + label.toLowerCase(), onclick: () => { profile = 0; render(); }}),
+      stats([[p.name, p.phone || 'No phone'], [owes, rs(Math.abs(p.balance))]]),
+      table('Ledger', ['Date', 'Entry', 'Amount'], hist.ledger.filter(l => l.party_id === p.id).map(l => [when(l.created_at), l.note, rs(l.amount)])),
+      more('Edit details', form('Save ' + type + ' details', [input('name', 'Name', 'text', true, p.name), input('phone', 'Phone', 'tel', false, p.phone)], v => manage({action: 'editparty', party: p.id, name: v.name, phone: v.phone})))];
+  }
+  const rows = el('div');
+  const draw = q => rows.replaceChildren(...of(type).filter(x => (x.name + ' ' + x.phone).toLowerCase().includes(q.toLowerCase())).map(x => el('button', {className: 'btn-line w-full text-left mb-2', textContent: `${x.name}: ${owed(x.balance, type)}${x.credit_limit && x.balance > x.credit_limit ? ' · over limit' : ''}`, onclick: () => { profile = x.id; render(); }})));
+  draw('');
+  return [el('input', {className: 'field', type: 'search', placeholder: 'Search name or phone', ariaLabel: 'Search ' + label, oninput: e => draw(e.target.value)}), rows,
+    more('+ Add ' + type, form('Add ' + type, [input('name', 'Name', 'text'), input('phone', 'Phone', 'tel', false)], v => manage({action: 'party', type, name: v.name, phone: v.phone})))];
+}
+
 
 const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription'] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Settings'] : [])];
 function render() {
-  $('#nav').replaceChildren(...names().map(p => el('button', {className: 'whitespace-nowrap rounded-lg px-3 py-2 text-left ' + (p === page ? 'bg-white text-slate-900' : ''), textContent: p, onclick: () => go(p)})));
+  $('#nav').replaceChildren(...names().map(p => el('button', {className: 'whitespace-nowrap rounded-lg px-3 py-2 text-left ' + (p === page ? 'bg-white text-slate-900' : ''), textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : ''), onclick: () => go(p)})));
+  bottomNav();
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
 }
+let visit = 0;
 async function refresh() {
+  const mine = ++visit, asked = page;
   if (!names().includes(page)) page = names()[0];
   if (page === 'POS' && unit.kind !== 'lube') page = names()[0];
   if (page === 'Subscription') billing = await api('account');
@@ -281,21 +385,30 @@ async function refresh() {
   }
   if (page === 'Operations' || (page === 'POS' && me.role !== 'salesman')) ops = await api('ops?unit=' + unit.id);
   if (page === 'Accounts') cash = await api('money?unit=' + unit.id);
-  if (page === 'Purchases' || page === 'History') hist = await api('history?unit=' + unit.id);
+  if (['Purchases', 'History', 'Customers', 'Suppliers'].includes(page)) hist = await api('history?unit=' + unit.id);
+  if (mine !== visit || asked !== page) return;
   render();
 }
-function go(p) { page = p; profile = 0; $('#view').replaceChildren(); refresh().catch(e => show(e.message)); }
+function go(p) {
+  page = p; profile = 0;
+  $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'})));
+  bottomNav();
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
+  refresh().catch(e => { $('#view').replaceChildren(); show(e.message, true); });
+}
 async function loadMe() {
   me = await api('state');
   $('#unit').replaceChildren(...me.units.map(u => el('option', {value: u.id, textContent: `${u.station}: ${KINDS[u.kind][0]}`})));
   unit = me.units.find(u => u.id === unit?.id) || me.units[0];
   if (unit) $('#unit').value = unit.id;
 }
-async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); await refresh(); }
+async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); await refresh(); }
+document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
+$('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };
 const signIn = body => async e => {
   e.preventDefault();
-  try { token = (await api('login', body(Object.fromEntries(new FormData(e.target))))).token; await enter(); } catch (x) { show(x.message); }
+  try { token = (await api('login', body(Object.fromEntries(new FormData(e.target))))).token; await enter(); } catch (x) { show(x.message, true); }
 };
 const ownerForm = action => async e => {
   e.preventDefault();
@@ -303,7 +416,7 @@ const ownerForm = action => async e => {
     const r = await api('account', {action, ...Object.fromEntries(new FormData(e.target))});
     if (!r.token) return show(r.message);
     token = r.token; await enter();
-  } catch (x) { show(x.message); }
+  } catch (x) { show(x.message, true); }
 };
 $('#ownerIn').onsubmit = ownerForm('login');
 $('#signUp').onsubmit = ownerForm('register');
@@ -311,7 +424,7 @@ $('#forgot').onsubmit = ownerForm('forgot');
 const [linkKind, linkToken] = location.hash.slice(1).split('=');
 if (linkToken) {
   history.replaceState(null, '', location.pathname);
-  const use = extra => api('account', {action: linkKind, token: linkToken, ...extra}).then(r => show(r.message)).catch(e => show(e.message));
+  const use = extra => api('account', {action: linkKind, token: linkToken, ...extra}).then(r => show(r.message)).catch(e => show(e.message, true));
   if (linkKind === 'verify') use({});
   if (linkKind === 'reset') {
     $('#reset').classList.remove('hidden');
@@ -320,3 +433,4 @@ if (linkToken) {
 }
 $('#staffIn').onsubmit = signIn(v => ({staff_id: Number(v.staff), pin: v.pin}));
 if (token) enter().catch(() => { sessionStorage.clear(); token = null; show('Please sign in again'); });
+$('#boot')?.remove();

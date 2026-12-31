@@ -10,19 +10,20 @@ import (
 
 const today = `s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date`
 
-const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'expired',(SELECT expires_at<now() FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
- (SELECT u.id,u.kind,u.variance_limit,u.station_id,s.name station FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
+const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'pending',(SELECT coalesce(json_object_agg(unit_id,n),'{}') FROM (SELECT p.unit_id,count(*) n FROM pending p JOIN units u ON u.id=p.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND p.status='pending' AND ($1 OR ($3='manager' AND u.id=$2)) GROUP BY p.unit_id) z),'expired',(SELECT expires_at<now() FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
+ (SELECT u.id,u.kind,u.variance_limit,u.discount_pct,u.station_id,s.name station FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
 
 const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station,u.kind,
  (SELECT coalesce(sum(sales),0) FROM shifts s WHERE s.unit_id=u.id AND ` + today + `)+(SELECT coalesce(sum(total-refunded),0) FROM sales s WHERE s.unit_id=u.id AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date) sales,
  (SELECT coalesce(sum(counted-expected),0) FROM shifts s WHERE s.unit_id=u.id AND ` + today + `) variance,
- (SELECT count(*) FROM shifts s WHERE s.unit_id=u.id AND abs(counted-expected)>u.variance_limit AND ` + today + `) flagged,
+ (SELECT count(*) FROM pending q WHERE q.unit_id=u.id AND q.status='pending') flagged,
  (SELECT coalesce(sum(l.amount),0) FROM ledger l JOIN parties p ON p.id=l.party_id WHERE l.unit_id=u.id AND p.type='customer') receivable,
  (SELECT coalesce(sum(l.amount),0) FROM ledger l JOIN parties p ON p.id=l.party_id WHERE l.unit_id=u.id AND p.type='supplier') payable
  FROM units u JOIN stations st ON st.id=u.station_id WHERE st.org_id=$1 ORDER BY st.name,u.id) x`
 
 // $2 is 0 for managers, or the salesman whose limited view this is.
 const unitSQL = `SELECT json_build_object(
+ 'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
  'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
  'nozzles',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT n.id,n.name,n.reading,i.name product,i.price FROM nozzles n JOIN items i ON i.id=n.item_id WHERE n.unit_id=$1 ORDER BY n.id) x),
  'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,p.role,p.active,

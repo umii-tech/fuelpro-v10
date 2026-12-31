@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"fuelpro/pkg/app"
@@ -30,6 +31,10 @@ func Shifts(w http.ResponseWriter, r *http.Request) {
 	}
 	if !who.Can(in.Unit) {
 		app.Fail(w, 404, "not found")
+		return
+	}
+	if in.Expense > 0 && len(strings.TrimSpace(in.Note)) < 3 {
+		app.Fail(w, 422, "describe the expense")
 		return
 	}
 	old, err := app.Backdated(in.Date, time.Now())
@@ -66,7 +71,7 @@ func Shifts(w http.ResponseWriter, r *http.Request) {
 		}
 		out["pending"] = true
 	} else {
-		sales, expected, err := app.Settle(ctx, tx, in, who.Name)
+		sales, expected, err := app.Settle(ctx, tx, in, who.Name, time.Now())
 		if err != nil {
 			app.Fail(w, 422, err.Error())
 			return
