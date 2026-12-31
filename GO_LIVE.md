@@ -1,0 +1,52 @@
+# Go-live guide
+
+## Install or upgrade
+- New install: run `db/schema.sql`, `db/002_reversal.sql`, then `db/003_history.sql`.
+- Upgrading from v4: back up, run only `db/003_history.sql`, deploy.
+- After upgrading, enter the purchase cost of existing stock in Settings, or profit is not counted.
+- Carriage and driver tip go to expenses from the purchase screen. Do not enter them again in a shift.
+- Upgrading from v3: back up, run `db/002_reversal.sql` then `db/003_history.sql`, deploy.
+- Udhaar saved before this upgrade is not linked to its shift, so do not reverse those old shifts.
+
+## Before real use
+- [ ] Long random `APP_KEY`, known only to the owner. Changing it ends owner sessions.
+- [ ] Database backups on (point-in-time recovery). Restore one backup to a test database.
+- [ ] Separate test database for Vercel preview deployments.
+- [ ] Rates, opening stock and meter readings checked against the physical station.
+- [ ] One PIN per person, never shared.
+- [ ] Settle every open shift **before** changing a rate: a shift is priced at the rate in force when saved.
+
+## Pilot: 14 days, one station
+Keep the paper register. Compare litres, cash and udhaar every day. Move to the next station only after differences are explained.
+
+## اسٹاف کے لیے ہدایات
+1. اپنی Staff ID اور PIN سے لاگ اِن کریں۔
+2. شفٹ ختم ہونے پر Shift Wizard کھولیں اور ہر نوزل کی آخری ریڈنگ لکھیں۔
+3. ادھار، وصولی اور خرچہ درج کریں۔
+4. کیش خود گن کر اصل رقم لکھیں۔
+5. غلطی ہو جائے تو منیجر کو بتائیں۔ دوسری شفٹ بنا کر غلطی ٹھیک نہ کریں۔
+6. کام ختم ہو تو Sign out کریں۔
+
+## Upgrade to v6
+Back up, run only `db/004_money.sql`, then deploy at once. Then, as owner, open Accounts in each business and enter opening udhaar, supplier payables and cash, bank and digital balances. Enter balances as of the upgrade, not including shifts already saved in udhaar.
+
+## Upgrade to v7
+1. Back up. Set `PLATFORM_EMAILS` (your email) and keep `APP_KEY` (now only the setup key).
+2. Run `db/005_saas.sql`, deploy at once.
+3. Register on the site with your email and the setup key. Then run once in SQL: `UPDATE owners SET org_id=1 WHERE email=lower('you@example.com');` with your email, so you see your existing stations.
+The old owner-key sign-in no longer works.
+
+## Upgrade to v8 (email, reports, backup)
+1. Back up. Run `db/006_email.sql`.
+2. Create a free Brevo account, verify a sender address, create an API key.
+3. Vercel env: `BREVO_API_KEY`, `MAIL_FROM` (the verified sender), `APP_URL` (your https address, no trailing slash). Deploy.
+4. Without these three, new accounts are not email-verified and "Forgot password" is off.
+5. Register a test account and reset its password before inviting anyone.
+
+Backup download is an export for your records. There is no in-app restore: use your database provider's point-in-time restore. Very large data may exceed Vercel's response limit.
+
+## Upgrade to v9
+Back up, run `db/007_ops.sql`, deploy at once. Set tank capacity under Operations. The project now has 12 API functions; check your Vercel plan function limit.
+
+## Upgrade to v10
+Back up, run `db/008_pos.sql`, deploy at once. Lube product sales are now entered in POS, not in Shift Wizard. POS cash posts straight to the cash account. Settle or reject any pending Lube shift before upgrading.

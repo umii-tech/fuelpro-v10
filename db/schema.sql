@@ -1,0 +1,13 @@
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- Run on a new database. Money in paisa; quantity and price unit: thousandths of L, kg or piece.
+CREATE TABLE stations(id serial PRIMARY KEY, name text NOT NULL UNIQUE);
+CREATE TABLE units(id serial PRIMARY KEY, station_id int NOT NULL REFERENCES stations, kind text NOT NULL CHECK(kind IN('fuel','cng','lube')), variance_limit bigint NOT NULL DEFAULT 10000, UNIQUE(station_id,kind));
+CREATE TABLE parties(id serial PRIMARY KEY, unit_id int NOT NULL REFERENCES units, type text NOT NULL CHECK(type IN('customer','supplier','staff')), name text NOT NULL, phone text NOT NULL DEFAULT '', role text NOT NULL DEFAULT '' CHECK(role IN('','manager','salesman')), salary bigint NOT NULL DEFAULT 0 CHECK(salary>=0), pin_hash text, active boolean NOT NULL DEFAULT true, fails int NOT NULL DEFAULT 0, locked_until timestamptz, UNIQUE(unit_id,id), UNIQUE(unit_id,type,name));
+-- stock NULL = not tracked (piped CNG)
+CREATE TABLE items(id serial PRIMARY KEY, unit_id int NOT NULL REFERENCES units, name text NOT NULL, price bigint NOT NULL CHECK(price>0), stock bigint CHECK(stock>=0), UNIQUE(unit_id,id), UNIQUE(unit_id,name));
+CREATE TABLE nozzles(id serial PRIMARY KEY, unit_id int NOT NULL, item_id int NOT NULL, name text NOT NULL, reading bigint NOT NULL CHECK(reading>=0), UNIQUE(unit_id,name), FOREIGN KEY(unit_id,item_id) REFERENCES items(unit_id,id));
+CREATE TABLE shifts(id text PRIMARY KEY, unit_id int NOT NULL, staff_id int NOT NULL, entered_by text NOT NULL, input jsonb NOT NULL, sales bigint NOT NULL DEFAULT 0, expected bigint NOT NULL DEFAULT 0, counted bigint NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(unit_id,id), FOREIGN KEY(unit_id,staff_id) REFERENCES parties(unit_id,id));
+CREATE TABLE ledger(id bigserial PRIMARY KEY, unit_id int NOT NULL, party_id int NOT NULL, amount bigint NOT NULL, note text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), FOREIGN KEY(unit_id,party_id) REFERENCES parties(unit_id,id));
+CREATE TABLE sessions(token_hash text PRIMARY KEY, staff_id int NOT NULL REFERENCES parties, expires_at timestamptz NOT NULL);
+CREATE TABLE payroll(id bigserial PRIMARY KEY, unit_id int NOT NULL, staff_id int NOT NULL, kind text NOT NULL CHECK(kind IN('advance','salary')), amount bigint NOT NULL CHECK(amount>0), created_at timestamptz NOT NULL DEFAULT now(), FOREIGN KEY(unit_id,staff_id) REFERENCES parties(unit_id,id));
+CREATE TABLE audit(id bigserial PRIMARY KEY, unit_id int NOT NULL REFERENCES units, staff_id int, actor text NOT NULL, detail text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

@@ -1,0 +1,68 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+
+	"fuelpro/pkg/app"
+)
+
+const today = `s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date`
+
+const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'expired',(SELECT expires_at<now() FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
+ (SELECT u.id,u.kind,u.variance_limit,u.station_id,s.name station FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
+
+const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station,u.kind,
+ (SELECT coalesce(sum(sales),0) FROM shifts s WHERE s.unit_id=u.id AND ` + today + `)+(SELECT coalesce(sum(total-refunded),0) FROM sales s WHERE s.unit_id=u.id AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date) sales,
+ (SELECT coalesce(sum(counted-expected),0) FROM shifts s WHERE s.unit_id=u.id AND ` + today + `) variance,
+ (SELECT count(*) FROM shifts s WHERE s.unit_id=u.id AND abs(counted-expected)>u.variance_limit AND ` + today + `) flagged,
+ (SELECT coalesce(sum(l.amount),0) FROM ledger l JOIN parties p ON p.id=l.party_id WHERE l.unit_id=u.id AND p.type='customer') receivable,
+ (SELECT coalesce(sum(l.amount),0) FROM ledger l JOIN parties p ON p.id=l.party_id WHERE l.unit_id=u.id AND p.type='supplier') payable
+ FROM units u JOIN stations st ON st.id=u.station_id WHERE st.org_id=$1 ORDER BY st.name,u.id) x`
+
+// $2 is 0 for managers, or the salesman whose limited view this is.
+const unitSQL = `SELECT json_build_object(
+ 'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
+ 'nozzles',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT n.id,n.name,n.reading,i.name product,i.price FROM nozzles n JOIN items i ON i.id=n.item_id WHERE n.unit_id=$1 ORDER BY n.id) x),
+ 'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,p.role,p.active,
+   CASE WHEN $2=0 THEN p.salary ELSE 0 END salary,
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM ledger WHERE party_id=p.id) ELSE 0 END balance,
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid
+   FROM parties p WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
+ 'shifts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.shift_type,s.reversed_at IS NOT NULL reversed,s.staff_id,p.name staff,s.entered_by,s.sales,s.counted,s.counted-s.expected variance,s.created_at FROM shifts s JOIN parties p ON p.id=s.staff_id WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
+ 'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
+ 'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x))`
+
+func State(w http.ResponseWriter, r *http.Request) {
+	db, who, ok := app.Guard(w, r, http.MethodGet)
+	if !ok {
+		return
+	}
+	query, args := meSQL, []any{who.Owner, who.Unit, who.Role, who.Staff, app.Platform(who.Name), who.Org}
+	q := r.URL.Query()
+	if q.Get("view") == "owner" {
+		if !who.Owner {
+			app.Fail(w, 403, "owner only")
+			return
+		}
+		query, args = ownerSQL, []any{who.Org}
+	} else if s := q.Get("unit"); s != "" {
+		unit, _ := strconv.ParseInt(s, 10, 64)
+		if !who.Can(unit) {
+			app.Fail(w, 404, "not found")
+			return
+		}
+		self := who.Staff
+		if who.Manages(unit) {
+			self = 0
+		}
+		query, args = unitSQL, []any{unit, self}
+	}
+	var out []byte
+	if err := db.QueryRowContext(r.Context(), query, args...).Scan(&out); err != nil {
+		app.Internal(w, err)
+		return
+	}
+	app.JSON(w, 200, json.RawMessage(out))
+}
