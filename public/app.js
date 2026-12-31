@@ -397,7 +397,7 @@ function go(p) {
   $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
-  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(); show(e.message, true); });
+  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(el('div',{className:'card'},el('p',{textContent:'Load nahi hua: '+e.message}),el('button',{className:'btn',textContent:'Retry',onclick:()=>go(page)}))); show(e.message, true); });
 }
 async function loadMe() {
   me = await api('state');
@@ -405,7 +405,7 @@ async function loadMe() {
   unit = me.units.find(u => u.id === unit?.id) || me.units[0];
   if (unit) $('#unit').value = unit.id;
 }
-async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); await refresh(); }
+async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(names()[0]); }
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };
