@@ -72,3 +72,6 @@ table.stack th{opacity:.8;border-bottom:2px solid rgba(148,163,184,.5)}
 @media (min-width:640px){table.stack td{white-space:nowrap}table.stack tr:nth-child(odd) td{background:rgba(148,163,184,.1)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:turn 2s linear infinite!important}}
 @media (max-width:640px){table.stack td[data-label="Name"]{display:block}table.stack td[data-label="Name"]::before{content:none}table.stack td[data-label="Name"] button{width:100%;text-align:left}}
+
+#app.hidden{display:none}
+.field+.btn-line{flex-shrink:0;white-space:nowrap}

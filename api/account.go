@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
@@ -103,6 +104,26 @@ func Account(w http.ResponseWriter, r *http.Request) {
 		app.JSON(w, 200, json.RawMessage(out))
 		return
 	}
+	if q.Action == "unlock" && platform {
+		var email string
+		if err := db.QueryRowContext(ctx, `UPDATE owners SET fails=0,locked_until=NULL WHERE org_id=$1 RETURNING email`, q.ID).Scan(&email); err != nil {
+			app.Fail(w, 422, "no owner found")
+			return
+		}
+		msg := "Unlocked. Email is not set up, so no link was sent."
+		if app.MailReady() {
+			if sent, err := mailLink(ctx, db, email, "reset"); err != nil {
+				log.Println(err)
+				msg = "Unlocked, but the reset email failed."
+			} else if sent {
+				msg = "Unlocked and reset link sent."
+			} else {
+				msg = "Unlocked. A link was already sent in the last 2 minutes."
+			}
+		}
+		app.JSON(w, 200, map[string]string{"message": msg})
+		return
+	}
 	var res sql.Result
 	var err error
 	if q.Action == "password" {
@@ -149,17 +170,24 @@ func Account(w http.ResponseWriter, r *http.Request) {
 // signIn locks an account for 15 minutes after five wrong passwords.
 func signIn(w http.ResponseWriter, r *http.Request, db *sql.DB, q acct) {
 	var id int64
-	var good bool
-	err := db.QueryRowContext(r.Context(), `UPDATE owners SET fails=CASE WHEN pass_hash=crypt($2,pass_hash) THEN 0 ELSE fails+1 END,
-		locked_until=CASE WHEN pass_hash<>crypt($2,pass_hash) AND fails>=4 THEN now()+interval '15 minutes' END
-		WHERE email=$1 AND (locked_until IS NULL OR locked_until<now()) RETURNING id,pass_hash=crypt($2,pass_hash) AND verified`, q.Email, q.Password).Scan(&id, &good)
+	var ok, verified bool
+	// An expired lock starts a fresh count of five.
+	err := db.QueryRowContext(r.Context(), `UPDATE owners SET fails=CASE WHEN pass_hash=crypt($2,pass_hash) THEN 0 WHEN locked_until IS NOT NULL THEN 1 ELSE fails+1 END,
+		locked_until=CASE WHEN pass_hash<>crypt($2,pass_hash) AND locked_until IS NULL AND fails>=4 THEN now()+interval '15 minutes' END
+		WHERE email=$1 AND (locked_until IS NULL OR locked_until<now()) RETURNING id,pass_hash=crypt($2,pass_hash),verified`, q.Email, q.Password).Scan(&id, &ok, &verified)
 	if err != nil && err != sql.ErrNoRows {
 		app.Internal(w, err)
 		return
 	}
 	b := make([]byte, 32)
-	if !good {
-		app.Fail(w, 401, "wrong email or password, email not verified, or account locked")
+	if !ok || !verified {
+		msg := app.LockMessage(r.Context(), db, "owners", "email", q.Email)
+		if msg == "" && ok {
+			msg = "email not verified: use Forgot password to get a link"
+		} else if msg == "" {
+			msg = "wrong email or password"
+		}
+		app.Fail(w, 401, msg)
 		return
 	}
 	if _, err = rand.Read(b); err != nil {
@@ -177,24 +205,32 @@ func signIn(w http.ResponseWriter, r *http.Request, db *sql.DB, q acct) {
 // sendLink always answers the same way, so it does not reveal which emails exist.
 // One link per account and kind every two minutes.
 func sendLink(w http.ResponseWriter, r *http.Request, db *sql.DB, email, kind string) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		app.Internal(w, err)
-		return
-	}
-	token := hex.EncodeToString(b)
-	res, err := db.ExecContext(r.Context(), `INSERT INTO email_tokens(token_hash,owner_id,kind) SELECT $1,id,$3 FROM owners o WHERE email=$2
-		AND NOT EXISTS(SELECT 1 FROM email_tokens WHERE owner_id=o.id AND kind=$3 AND created_at>now()-interval '2 minutes')`, app.Hash(token), email, kind)
-	if err != nil {
-		app.Internal(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 1 {
-		if err = app.SendMail(r.Context(), email, "FuelPro: "+kind+" your account", "Open this link:\n"+os.Getenv("APP_URL")+"/#"+kind+"="+token); err != nil {
-			log.Println(err)
-		}
+	if _, err := mailLink(r.Context(), db, email, kind); err != nil {
+		log.Println(err)
 	}
 	app.JSON(w, 200, map[string]string{"message": "If the email is registered, a link has been sent. Check spam too."})
+}
+
+func mailLink(ctx context.Context, db *sql.DB, email, kind string) (bool, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return false, err
+	}
+	token := hex.EncodeToString(b)
+	res, err := db.ExecContext(ctx, `INSERT INTO email_tokens(token_hash,owner_id,kind) SELECT $1,id,$3 FROM owners o WHERE email=$2
+		AND NOT EXISTS(SELECT 1 FROM email_tokens WHERE owner_id=o.id AND kind=$3 AND created_at>now()-interval '2 minutes')`, app.Hash(token), email, kind)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false, nil
+	}
+	if err = app.SendMail(ctx, email, "FuelPro: "+kind+" your account", "Open this link:\n"+os.Getenv("APP_URL")+"/#"+kind+"="+token); err != nil {
+		// Drop the unsent token so the next try is not throttled.
+		db.ExecContext(ctx, `DELETE FROM email_tokens WHERE token_hash=$1`, app.Hash(token))
+		return false, err
+	}
+	return true, nil
 }
 
 // useLink consumes a single-use token: verify within a day, reset within 30 minutes.

@@ -31,8 +31,8 @@ func Login(w http.ResponseWriter, r *http.Request) {
 	}
 	var good bool
 	err := db.QueryRowContext(r.Context(), `UPDATE parties SET
-		fails=CASE WHEN pin_hash=crypt($2,pin_hash) THEN 0 ELSE fails+1 END,
-		locked_until=CASE WHEN pin_hash<>crypt($2,pin_hash) AND fails>=4 THEN now()+interval '15 minutes' END
+		fails=CASE WHEN pin_hash=crypt($2,pin_hash) THEN 0 WHEN locked_until IS NOT NULL THEN 1 ELSE fails+1 END,
+		locked_until=CASE WHEN pin_hash<>crypt($2,pin_hash) AND locked_until IS NULL AND fails>=4 THEN now()+interval '15 minutes' END
 		WHERE id=$1 AND type='staff' AND active AND pin_hash IS NOT NULL AND (locked_until IS NULL OR locked_until<now())
 		RETURNING pin_hash=crypt($2,pin_hash)`, q.Staff, q.Pin).Scan(&good)
 	if err != nil && err != sql.ErrNoRows {
@@ -40,7 +40,11 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !good {
-		app.Fail(w, 401, "wrong ID or PIN, or account locked")
+		msg := app.LockMessage(r.Context(), db, "parties", "id", q.Staff)
+		if msg == "" {
+			msg = "wrong ID or PIN"
+		}
+		app.Fail(w, 401, msg)
 		return
 	}
 	b := make([]byte, 32)

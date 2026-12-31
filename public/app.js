@@ -40,7 +40,9 @@ function totals(i) {
 }
 
 async function api(path, body) {
-  const r = await fetch('/api/' + path, {method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || ''}, body: body && JSON.stringify(body)});
+  const send = () => fetch('/api/' + path, {signal: AbortSignal.timeout(15000), method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || ''}, body: body && JSON.stringify(body)});
+  let r = await send();
+  if (!body && r.status >= 500) r = await send();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Error(d.error || 'Request failed');
   return d;
@@ -185,6 +187,7 @@ const pages = {
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${p.plan}, ${p.txn_ref}, ${p.status}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
       ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
+        el('button', {className: 'btn', textContent: 'Unlock + send reset link', onclick: () => api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true))}),
         el('div', {className: 'grid grid-cols-2 gap-2'}, ...[['Extend 30 days', 30, 'btn'], ['Suspend', 0, 'btn-bad']].map(([label, days, tone]) => el('button', {className: tone, textContent: label, onclick: async () => {
           const reason = await ask(`${label}: ${x.name}?`, [], {label, tone, reason: true});
           if (!reason) return;
@@ -397,7 +400,7 @@ function go(p) {
   $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
-  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(el('div',{className:'card'},el('p',{textContent:'Load nahi hua: '+e.message}),el('button',{className:'btn',textContent:'Retry',onclick:()=>go(page)}))); show(e.message, true); });
+  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(el('div', {className: 'card space-y-2', role: 'alert'}, el('p', {textContent: 'Could not load: ' + e.message}), el('button', {className: 'btn', textContent: 'Retry', onclick: () => go(page)}))); });
 }
 async function loadMe() {
   me = await api('state');
@@ -405,7 +408,7 @@ async function loadMe() {
   unit = me.units.find(u => u.id === unit?.id) || me.units[0];
   if (unit) $('#unit').value = unit.id;
 }
-async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(names()[0]); }
+async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };
