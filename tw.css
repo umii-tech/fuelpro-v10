@@ -65,3 +65,10 @@ summary{min-height:44px;display:flex;align-items:center}
 #unit:empty{display:none}
 summary.btn-line{display:flex;width:100%;margin-bottom:8px}
 @media (max-width:767px){aside.top>b{display:none}aside.top button{flex:none;padding:0 10px}aside.top select{min-width:140px}}
+.spin{display:block;width:28px;height:28px;margin:auto;border-radius:50%;border:3px solid rgba(148,163,184,.4);border-top-color:#34d399;animation:turn .8s linear infinite}
+.card.skeleton{display:flex;animation:none}@keyframes turn{to{transform:rotate(360deg)}}
+body.loading::after{content:"";position:fixed;top:0;left:0;right:0;height:4px;z-index:50;background:#34d399;animation:pulse .6s infinite alternate}
+table.stack th{opacity:.8;border-bottom:2px solid rgba(148,163,184,.5)}
+@media (min-width:640px){table.stack td{white-space:nowrap}table.stack tr:nth-child(odd) td{background:rgba(148,163,184,.1)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:turn 2s linear infinite!important}}
+@media (max-width:640px){table.stack td[data-label="Name"]{display:block}table.stack td[data-label="Name"]::before{content:none}table.stack td[data-label="Name"] button{width:100%;text-align:left}}

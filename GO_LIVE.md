@@ -56,3 +56,6 @@ Run `db/schema.sql`, then every `db/00*.sql` file in number order.
 
 ## Upgrade to v13
 Back up, run `db/009_fixes.sql` (safe to repeat), deploy at once. From v10: run 009 only if 008 is already applied.
+
+## v14
+No database change after 009. Replace the whole project, including public/app.js AND public/app.css. After deploy the footer must show v14; if it does not, the old build is still live.

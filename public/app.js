@@ -123,6 +123,7 @@ function bottomNav() {
   })] : []));
 }
 let onDate = '';
+const shiftTable = (title, shifts) => table(title, ['Date', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Status'], shifts.map(x => [when(x.created_at), x.staff, x.entered_by, rs(x.sales), rs(x.variance), pill(x.reversed ? 'reversed' : 'approved')]));
 const pages = {
   Reports: () => {
     const [title, , heads, cells] = REPORTS[detail];
@@ -136,10 +137,10 @@ const pages = {
       table(title, heads, rows)];
   },
   'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales'))], ['Variance today', rs(sum(data, 'variance'))], ['Customers owe', rs(sum(data, 'receivable'))], [sum(data, 'payable') < 0 ? 'Supplier advance (check)' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable')))]]),
-    el('div', {className: 'grid md:grid-cols-3 gap-3'}, ...data.map(u => list(`${u.station}: ${KINDS[u.kind][0]}`, [`Sales ${rs(u.sales)}`, `Variance ${rs(u.variance)}`, `Shifts to check: ${u.flagged}`, `Udhaar ${rs(u.receivable)}`, u.payable < 0 ? `Supplier advance ${rs(-u.payable)}` : `Payable ${rs(u.payable)}`]))),
+    table('Stations today', ['Business', 'Sales', 'Variance', 'Pending', 'Udhaar', 'Payable'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u.sales), rs(u.variance), String(u.flagged), rs(u.receivable), u.payable < 0 ? `Advance ${rs(-u.payable)}` : rs(u.payable)])),
     more('+ New station', form('Add station', [input('name', 'Station name', 'text')], async v => { await manage({action: 'station', name: v.name}); await loadMe(); }))],
   Dashboard: () => [stats([['Recent sales', rs(sum(data.shifts.filter(s => !s.reversed), 'sales'))], ['Customers owe', rs(sum(of('customer'), 'balance'))], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance')))], ['Staff', String(of('staff').length)], ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today)]] : [])]),
-    list('Recent shifts', data.shifts.slice(0, 20).map(shiftRow)),
+    shiftTable('Recent shifts', data.shifts.slice(0, 20)),
     el('button', {className: 'btn', textContent: 'Download shifts (CSV)', onclick: csv})],
   'Shift Wizard': () => {
     const lube = unit.kind === 'lube', u = KINDS[unit.kind][1];
@@ -253,7 +254,7 @@ const pages = {
   },
   Stock: () => [table('Current stock', ['Product', 'Stock', 'Avg cost', 'Sale rate', 'Margin', 'Stock value at cost'],
     data.items.map(i => [i.name, qty(i.stock), i.cost ? rs(i.cost) : 'not set', rs(i.price), i.cost ? rs(i.price - i.cost) : '-', i.cost && i.stock != null ? rs(i.stock * i.cost / 1000) : '-'])),
-    ...(unit.kind === 'lube' ? [] : [list('Nozzles', data.nozzles.map(z => `${z.name} (${z.product}): ${qty(z.reading)}`))])],
+    ...(unit.kind === 'lube' ? [] : [table('Nozzles', ['Nozzle', 'Product', 'Meter'], data.nozzles.map(z => [z.name, z.product, qty(z.reading)]))])],
   Purchases: () => {
     const info = el('p', {className: 'font-bold', role: 'status'});
     const f = form('New purchase', [select('supplier', 'Supplier', of('supplier')), select('item', 'Product', data.items), input('invoice', 'Invoice number', 'text'),
@@ -297,7 +298,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
   Customers: () => party('customer'), Suppliers: () => party('supplier'),
   Staff: () => {
     const p = of('staff').find(x => x.id === profile);
-    if (!p) return [list('Staff', of('staff').map(s => el('button', {className: 'btn-line w-full text-left', textContent: `${s.name} (ID ${s.id}, ${s.role}${s.active ? '' : ', disabled'})`, onclick: () => { profile = s.id; render(); }}))),
+    if (!p) return [table('Staff', ['Name', 'ID', 'Role', 'Salary', 'Status'], of('staff').map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; render(); }}), String(x.id), x.role, rs(x.salary), x.active ? 'Active' : 'Disabled'])),
       form('Add staff profile', staffFields(), async v => { const r = await saveStaff(v); return `Saved. Login Staff ID is ${r.staff_id}`; })];
     const mine = data.shifts.filter(s => s.staff_id === p.id);
     return [el('button', {className: 'btn', textContent: 'Back to staff', onclick: () => { profile = 0; render(); }}),
@@ -357,7 +358,7 @@ function party(type) {
       more('Edit details', form('Save ' + type + ' details', [input('name', 'Name', 'text', true, p.name), input('phone', 'Phone', 'tel', false, p.phone)], v => manage({action: 'editparty', party: p.id, name: v.name, phone: v.phone})))];
   }
   const rows = el('div');
-  const draw = q => rows.replaceChildren(...of(type).filter(x => (x.name + ' ' + x.phone).toLowerCase().includes(q.toLowerCase())).map(x => el('button', {className: 'btn-line w-full text-left mb-2', textContent: `${x.name}: ${owed(x.balance, type)}${x.credit_limit && x.balance > x.credit_limit ? ' · over limit' : ''}`, onclick: () => { profile = x.id; render(); }})));
+  const draw = q => rows.replaceChildren(table(label, ['Name', 'Phone', 'Balance'], of(type).filter(x => (x.name + ' ' + x.phone).toLowerCase().includes(q.toLowerCase())).map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; render(); }}), x.phone || '-', owed(x.balance, type) + (x.credit_limit && x.balance > x.credit_limit ? ' · over limit' : '')])));
   draw('');
   return [el('input', {className: 'field', type: 'search', placeholder: 'Search name or phone', ariaLabel: 'Search ' + label, oninput: e => draw(e.target.value)}), rows,
     more('+ Add ' + type, form('Add ' + type, [input('name', 'Name', 'text'), input('phone', 'Phone', 'tel', false)], v => manage({action: 'party', type, name: v.name, phone: v.phone})))];
@@ -373,6 +374,7 @@ function render() {
 let visit = 0;
 async function refresh() {
   const mine = ++visit, asked = page;
+  document.body.classList.add('loading');
   if (!names().includes(page)) page = names()[0];
   if (page === 'POS' && unit.kind !== 'lube') page = names()[0];
   if (page === 'Subscription') billing = await api('account');
@@ -387,14 +389,15 @@ async function refresh() {
   if (page === 'Accounts') cash = await api('money?unit=' + unit.id);
   if (['Purchases', 'History', 'Customers', 'Suppliers'].includes(page)) hist = await api('history?unit=' + unit.id);
   if (mine !== visit || asked !== page) return;
+  document.body.classList.remove('loading');
   render();
 }
 function go(p) {
   page = p; profile = 0;
-  $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'})));
+  $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
-  refresh().catch(e => { $('#view').replaceChildren(); show(e.message, true); });
+  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(); show(e.message, true); });
 }
 async function loadMe() {
   me = await api('state');
