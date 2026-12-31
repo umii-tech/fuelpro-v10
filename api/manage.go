@@ -62,7 +62,7 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch q.Action {
-	case "station", "rename", "editparty", "party", "item", "nozzle", "staff":
+	case "station", "rename", "editparty", "party", "item", "nozzle", "editnozzle", "staff":
 		if q.Name == "" {
 			app.Fail(w, 422, "name is required")
 			return
@@ -127,6 +127,8 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		args = []any{q.Unit, q.Name, q.Price, q.Qty, q.Amount}
 	case "nozzle":
 		query, args = `INSERT INTO nozzles(unit_id,item_id,name,reading) VALUES($1,$2,$3,$4)`, []any{q.Unit, q.Item, q.Name, q.Qty}
+	case "editnozzle": // name only; product and reading are tied to saved shifts
+		query, args = `UPDATE nozzles SET name=$3 WHERE unit_id=$1 AND id=$2`, []any{q.Unit, q.Party, q.Name}
 	default:
 		app.Fail(w, 400, "unknown action")
 		return

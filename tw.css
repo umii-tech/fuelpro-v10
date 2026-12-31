@@ -75,3 +75,5 @@ table.stack th{opacity:.8;border-bottom:2px solid rgba(148,163,184,.5)}
 
 #app.hidden{display:none}
 .field+.btn-line{flex-shrink:0;white-space:nowrap}
+.formerr{margin-top:8px;font-weight:600;color:#fca5a5}
+.light .formerr{color:#b91c1c}

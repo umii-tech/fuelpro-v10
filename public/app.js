@@ -56,8 +56,24 @@ function eye(i) {
   b.onclick = () => { i.type = i.type === 'password' ? 'text' : 'password'; b.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
   return el('span', {className: 'flex gap-2'}, i, b);
 }
+const LABELS = {cash: 'Cash', bank: 'Bank', digital: 'Digital', safe: 'Safe', easypaisa: 'Easypaisa', present: 'Present', late: 'Late', half_day: 'Half day', leave: 'Leave', absent: 'Absent', basic: 'Basic', growth: 'Growth', pro: 'Pro', 'shift cash': 'Shift cash', udhaar: 'Udhaar', recovery: 'Recovery', 'customer recovery': 'Customer recovery', 'supplier payment': 'Supplier payment', 'opening balance': 'Opening balance', 'counter udhaar': 'Counter udhaar', 'sale return': 'Sale return', reversal: 'Reversal', pending: 'Pending', approved: 'Approved', rejected: 'Rejected'};
+const nice = v => LABELS[v] || v;
+function fail(f, message) {
+  let p = f.querySelector('.formerr');
+  if (!p) { p = el('p', {className: 'formerr', role: 'alert'}); f.append(p); }
+  p.textContent = message.charAt(0).toUpperCase() + message.slice(1);
+}
+function nozzleTable() {
+  return table('Nozzles', ['Name', 'Product', 'Rate', 'Meter reading', 'Edit'], data.nozzles.map(z => {
+    const box = el('input', {className: 'field', value: z.name, ariaLabel: 'Nozzle name'});
+    const save = el('button', {className: 'btn-line', type: 'button', textContent: 'Save name', onclick: async () => {
+      try { await manage({action: 'editnozzle', party: z.id, name: box.value.trim()}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
+    }});
+    return [box, z.product, rs(z.price), (z.reading / 1000).toLocaleString('en-PK'), save];
+  }));
+}
 const select = (name, label, rows, value = '', required = true) => {
-  const s = el('select', {name, required, className: 'field'}, el('option', {value: '', textContent: 'Choose'}), ...rows.map(r => el('option', {value: r.id, textContent: r.name})));
+  const s = el('select', {name, required, className: 'field'}, el('option', {value: '', textContent: 'Choose'}), ...rows.map(r => el('option', {value: r.id, textContent: nice(r.name)})));
   s.value = value;
   return el('label', {className: 'block'}, label, s);
 };
@@ -65,9 +81,9 @@ function form(title, fields, save) {
   const button = el('button', {className: 'btn', textContent: title});
   const f = el('form', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}), ...fields, button);
   f.onsubmit = async e => {
-    e.preventDefault(); button.disabled = true; button.classList.add('busy');
+    e.preventDefault(); button.disabled = true; button.classList.add('busy'); f.querySelector('.formerr')?.remove();
     try { const note = await save(Object.fromEntries(new FormData(f)), f); await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
-    catch (err) { show(err.message, true); }
+    catch (err) { fail(f, err.message); }
     button.disabled = false; button.classList.remove('busy');
   };
   return f;
@@ -133,7 +149,7 @@ const pages = {
     const rows = report[detail].map(r => [when(r.created_at), ...cells(r).map(money)]);
     const pick = el('form', {className: 'card grid grid-cols-2 gap-2'}, input('from', 'From', 'date', true, range.from), input('to', 'To', 'date', true, range.to), el('button', {className: 'btn col-span-2', textContent: 'Show'}));
     pick.onsubmit = e => { e.preventDefault(); range = Object.fromEntries(new FormData(pick)); refresh().catch(x => show(x.message, true)); };
-    return [pick, el('div', {className: 'grid grid-cols-2 lg:grid-cols-3 gap-3'}, ...Object.entries(REPORTS).map(([k, [label, key]]) =>
+    return [pick, audit(), credit(), el('div', {className: 'grid grid-cols-2 lg:grid-cols-3 gap-3'}, ...Object.entries(REPORTS).map(([k, [label, key]]) =>
         el('button', {className: 'card text-left' + (k === detail ? ' ring-2 ring-white' : ''), onclick: () => { detail = k; render(); }}, el('p', {textContent: label}), el('p', {className: 'font-bold break-words', textContent: rs(sum(report[k], key))})))),
       el('button', {className: 'btn', textContent: 'Download CSV', onclick: () => saveCsv(`${detail}_${range.from}_${range.to}.csv`, heads, rows)}),
       table(title, heads, rows)];
@@ -181,10 +197,10 @@ const pages = {
   Subscription: () => {
     const o = billing.org;
     const decide = (id, approve) => async () => { try { await api('account', {action: 'decide', id, approve}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); } };
-    return [stats([['Plan', o.plan], ['Stations', `${o.stations} of ${o.station_limit}`], [o.expired ? 'Expired' : 'Valid until', new Date(o.expires_at).toLocaleDateString('en-PK')]]),
+    return [stats([['Plan', nice(o.plan)], ['Stations (one site with Fuel, CNG and Lube counts as 1)', `${o.stations} of ${o.station_limit}`], [o.expired ? 'Expired' : 'Valid until', new Date(o.expires_at).toLocaleDateString('en-PK')]]),
       list('Monthly plans', ['Basic: 1 station, Rs. 1,999', 'Growth: 3 stations, Rs. 4,499', 'Pro: 5 stations, Rs. 7,499', 'Pay by Easypaisa or bank, then send the transaction ID below. Enterprise: 0316-8432329']),
       form('Payment request', [select('plan', 'Plan', ['basic', 'growth', 'pro'].map(x => ({id: x, name: x}))), input('ref', 'Transaction ID', 'text')], async v => { await api('account', {action: 'pay', plan: v.plan, ref: v.ref}); return 'Payment pending approval'; }),
-      list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${p.plan}, ${p.txn_ref}, ${p.status}`}),
+      list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
       ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
         el('button', {className: 'btn', textContent: 'Unlock + send reset link', onclick: () => api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true))}),
@@ -327,7 +343,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
       ...(me.owner && unit.kind === 'lube' ? [form('Salesman discount limit', [input('pct', 'Percent', 'number', true, unit.discount_pct)], async v => { await manage({action: 'discount', amount: Math.round(Number(v.pct))}); await loadMe(); })] : []),
       form('Product and rate', [input('name', 'Product name (same name changes the rate)', 'text'), input('price', 'Sale rate (Rs.)'), input('cost', 'Purchase cost of existing stock', 'number', false), ...(unit.kind === 'cng' ? [] : [input('qty', 'Opening stock, new product only', 'number', false)])],
         v => manage({action: 'item', name: v.name, price: n(v.price, 100), qty: n(v.qty, 1000), amount: n(v.cost, 100)})),
-      ...(unit.kind === 'lube' ? [] : [form('Add nozzle', [input('name', 'Nozzle name', 'text'), select('item', 'Product', data.items), input('qty', 'Meter reading')],
+      ...(unit.kind === 'lube' ? [] : [nozzleTable(), form('Add nozzle', [input('name', 'Nozzle name', 'text'), select('item', 'Product', data.items), input('qty', 'Meter reading')],
         v => manage({action: 'nozzle', name: v.name, item: Number(v.item), qty: n(v.qty, 1000)}))])]),
     ...(me.owner ? [el('button', {className: 'btn-line mr-2', textContent: 'Download backup', onclick: () => api('report?backup=1').then(d => download(`fuelpro-backup-${day()}.json`, 'application/json', JSON.stringify(d))).catch(e => show(e.message, true))})] : []),
     el('button', {className: 'btn-line mr-2', textContent: 'Light / Dark', onclick: () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} }}),
@@ -346,7 +362,7 @@ function saveCsv(name, heads, rows) {
 }
 const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Reversed'], data.shifts.map(s => [when(s.created_at), s.staff, s.entered_by, s.sales / 100, s.variance / 100, s.reversed ? 'yes' : '']));
 function table(title, heads, rows) {
-  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { const td = el(tag, {className: 'p-2 text-left'}, c); td.dataset.label = heads[i]; return td; }));
+  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { const td = el(tag, {className: 'p-2 text-left'}, nice(c)); td.dataset.label = heads[i]; return td; }));
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
     rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : el('p', {textContent: 'Nothing yet'}));
 }
@@ -375,47 +391,86 @@ function render() {
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
 }
 let visit = 0;
+const cache = {};
+function audit() {
+  const heads = ['Saved', 'Shift date', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
+  const rows = report.audit.map(r => [when(r.created_at), r.shift_date || '-', r.staff, r.entered_by, r.approved_by || '-', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
+  const money = f => rows.map(r => r.map((c, i) => i === 5 || i === 6 ? f(c) : c));
+  return el('div', {className: 'space-y-2'}, table('Shift audit', heads, money(rs)),
+    el('button', {className: 'btn-line', textContent: 'Export shift audit CSV', onclick: () => saveCsv('shift-audit.csv', heads, money(c => c / 100))}));
+}
+function credit() {
+  const out = el('div', {className: 'space-y-3'});
+  const field = label => el('input', {className: 'field', type: 'search', placeholder: label, ariaLabel: label, oninput: () => draw()});
+  const who = field('Salesman'), party = field('Customer or supplier');
+  const has = (text, box) => text.toLowerCase().includes(box.value.toLowerCase());
+  const block = (title, heads, rows, sums) => {
+    const total = heads.map((h, i) => i === 0 ? 'Total' : sums.includes(i) ? rows.reduce((t, r) => t + r[i], 0) : '');
+    const all = rows.length ? [...rows, total] : [];
+    return [table(title, heads, all.map(r => r.map(c => typeof c === 'number' ? rs(c) : c))),
+      el('button', {className: 'btn-line', textContent: 'Export ' + title + ' CSV', onclick: () => saveCsv(title + '.csv', heads, all.map(r => r.map(c => typeof c === 'number' ? c / 100 : c)))})];
+  };
+  const draw = () => {
+    const hit = report.credit.filter(r => has(r.salesman, who) && has(r.name, party));
+    const gave = r => r.amount > 0 || r.note === 'sale return';
+    out.replaceChildren(
+      ...block('Credit and recovery', ['Date', 'Salesman / entered by', 'Customer', 'Credit', 'Recovery', 'Balance'], hit.filter(r => r.type === 'customer').map(r => [when(r.created_at), r.salesman, r.name, gave(r) ? r.amount : 0, gave(r) ? 0 : -r.amount, r.balance]), [3, 4]),
+      ...block('Supplier payments', ['Date', 'Salesman', 'Supplier', 'Amount'], hit.filter(r => r.type === 'supplier').map(r => [when(r.created_at), r.salesman, r.name, -r.amount]), [3]));
+  };
+  draw();
+  return el('div', {className: 'space-y-2'}, who, party, out);
+}
 async function refresh() {
   const mine = ++visit;
   document.body.classList.add('loading');
   if (!names().includes(page)) page = names()[0];
   if (page === 'POS' && unit.kind !== 'lube') page = names()[0];
   const asked = page; // after the fallback above, or the first load never renders
-  if (page === 'Subscription') billing = await api('account');
-  data = page === 'Owner dashboard' || page === 'Subscription' ? (page === 'Subscription' ? [] : await api('state?view=owner')) : await api('state?unit=' + unit.id);
-  if (me.expired) show('Subscription expired: view only');
-  if (page === 'Approvals') queue = await api('approve?unit=' + unit.id);
-  if (page === 'Reports') {
-    report = await api(`report?unit=${unit.id}&from=${range.from}&to=${range.to}`);
-    for (const t of ['customer', 'supplier']) report[t] = report.khata.filter(r => r.type === t);
-  }
-  if (page === 'Operations' || (page === 'POS' && me.role !== 'salesman')) ops = await api('ops?unit=' + unit.id);
-  if (page === 'Accounts') cash = await api('money?unit=' + unit.id);
-  if (['Purchases', 'History', 'Customers', 'Suppliers'].includes(page)) hist = await api('history?unit=' + unit.id);
+  // Fetch in parallel and assign only if this is still the current screen.
+  const u = unit?.id, want = {};
+  if (page === 'Subscription') want.billing = 'account';
+  else want.data = page === 'Owner dashboard' ? 'state?view=owner' : 'state?unit=' + u;
+  if (page === 'Approvals') want.queue = 'approve?unit=' + u;
+  if (page === 'Reports') want.report = `report?unit=${u}&from=${range.from}&to=${range.to}`;
+  if (page === 'Operations' || (page === 'POS' && me.role !== 'salesman')) want.ops = 'ops?unit=' + u;
+  if (page === 'Accounts') want.cash = 'money?unit=' + u;
+  if (['Purchases', 'History', 'Customers', 'Suppliers'].includes(page)) want.hist = 'history?unit=' + u;
+  const got = Object.fromEntries(await Promise.all(Object.entries(want).map(async ([k, path]) => [k, await api(path)])));
   if (mine !== visit || asked !== page) return;
+  if (page === 'Subscription') got.data = [];
+  ({data = data, billing = billing, queue = queue, report = report, ops = ops, cash = cash, hist = hist} = got);
+  if (page === 'Reports') for (const t of ['customer', 'supplier']) report[t] = report.khata.filter(r => r.type === t);
+  if (me.expired) show('Subscription expired: view only');
+  cache[u + page] = {data, billing, queue, report, ops, cash, hist};
+  $('#view').inert = false;
   document.body.classList.remove('loading');
   render();
 }
 function go(p) {
   page = p; profile = 0;
-  $('#view').replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
+  const v = $('#view'), hit = p !== 'Reports' && cache[unit?.id + p]; // reports are never shown from cache
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('bg-white', b.textContent.startsWith(p)));
-  refresh().catch(e => { document.body.classList.remove('loading'); $('#view').replaceChildren(el('div', {className: 'card space-y-2', role: 'alert'}, el('p', {textContent: 'Could not load: ' + e.message}), el('button', {className: 'btn', textContent: 'Retry', onclick: () => go(page)}))); });
+  if (hit) { ({data, billing, queue, report, ops, cash, hist} = hit); render(); }
+  else if (!v.children.length) v.replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
+  v.inert = true; // the old screen stays visible but cannot be used until fresh data arrives
+  document.body.classList.add('loading');
+  const n = visit + 1;
+  refresh().catch(e => { if (n !== visit) return; v.inert = false; document.body.classList.remove('loading'); v.replaceChildren(el('div', {className: 'card space-y-2', role: 'alert'}, el('p', {textContent: 'Could not load: ' + e.message}), el('button', {className: 'btn', textContent: 'Retry', onclick: () => go(page)}))); });
 }
 async function loadMe() {
   me = await api('state');
   $('#unit').replaceChildren(...me.units.map(u => el('option', {value: u.id, textContent: `${u.station}: ${KINDS[u.kind][0]}`})));
-  unit = me.units.find(u => u.id === unit?.id) || me.units[0];
+  unit = me.units.find(u => u.id == (unit?.id || sessionStorage.getItem('u'))) || me.units[0];
   if (unit) $('#unit').value = unit.id;
 }
-async function enter() { await loadMe(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
+async function enter() { await loadMe(); $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
-$('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };
+$('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); sessionStorage.setItem('u', unit.id); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID(); go(page === 'Owner dashboard' ? 'Dashboard' : page); };
 const signIn = body => async e => {
   e.preventDefault();
-  try { token = (await api('login', body(Object.fromEntries(new FormData(e.target))))).token; await enter(); } catch (x) { show(x.message, true); }
+  try { token = (await api('login', body(Object.fromEntries(new FormData(e.target))))).token; await enter(); } catch (x) { fail(e.target, x.message); }
 };
 const ownerForm = action => async e => {
   e.preventDefault();
@@ -423,7 +478,7 @@ const ownerForm = action => async e => {
     const r = await api('account', {action, ...Object.fromEntries(new FormData(e.target))});
     if (!r.token) return show(r.message);
     token = r.token; await enter();
-  } catch (x) { show(x.message, true); }
+  } catch (x) { fail(e.target, x.message); }
 };
 $('#ownerIn').onsubmit = ownerForm('login');
 $('#signUp').onsubmit = ownerForm('register');

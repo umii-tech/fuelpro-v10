@@ -69,6 +69,10 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	good := true
+	if _, err := tx.ExecContext(r.Context(), `SELECT set_config('app.actor',$1,true)`, who.Name); err != nil {
+		app.Internal(w, err)
+		return
+	}
 	run := func(query string, args ...any) {
 		if !good {
 			return

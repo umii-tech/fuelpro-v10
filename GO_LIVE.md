@@ -59,3 +59,6 @@ Back up, run `db/009_fixes.sql` (safe to repeat), deploy at once. From v10: run 
 
 ## v14
 No database change after 009. Replace the whole project, including public/app.js AND public/app.css. After deploy the footer must show v14; if it does not, the old build is still live.
+
+## v18
+Back up, run `db/010_actor.sql` FIRST (safe to repeat), then deploy. The Reports screen fails without it. Footer must show v18.
