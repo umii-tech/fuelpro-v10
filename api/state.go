@@ -24,7 +24,12 @@ const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station
 // $2 is 0 for managers, or the salesman whose limited view this is.
 const unitSQL = `SELECT json_build_object(
  'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
- 'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
+ 'daily',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT to_char(d,'YYYY-MM-DD') AS day,
+   (SELECT coalesce(sum(s.sales),0) FROM shifts s WHERE s.unit_id=$1 AND $2=0 AND s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date)
+   +(SELECT coalesce(sum(o.total-o.refunded),0) FROM sales o WHERE o.unit_id=$1 AND $2=0 AND (o.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date) sales,
+   (SELECT coalesce(sum(s.counted-s.expected),0) FROM shifts s WHERE s.unit_id=$1 AND $2=0 AND s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date) variance
+   FROM generate_series((now() AT TIME ZONE 'Asia/Karachi')::date-interval '13 days',(now() AT TIME ZONE 'Asia/Karachi')::date,interval '1 day') d) x),
+ 'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,reorder,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
  'nozzles',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT n.id,n.name,n.reading,i.name product,i.price FROM nozzles n JOIN items i ON i.id=n.item_id WHERE n.unit_id=$1 ORDER BY n.id) x),
  'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,p.role,p.active,
    CASE WHEN $2=0 THEN p.salary ELSE 0 END salary,

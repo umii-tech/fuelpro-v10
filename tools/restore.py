@@ -23,8 +23,9 @@ for t in ORDER:
         continue
     tag = "$r" + uuid.uuid4().hex + "$"
     # Triggers are off so restoring history does not post stock or money twice.
+    # The type is schema-qualified: bare "money" would be the built-in currency type.
     print(f"ALTER TABLE {t} DISABLE TRIGGER USER;")
-    print(f"INSERT INTO {t} SELECT * FROM jsonb_populate_recordset(NULL::{t},{tag}{json.dumps(rows)}{tag});")
+    print(f"INSERT INTO {t} SELECT * FROM jsonb_populate_recordset(NULL::public.{t},{tag}{json.dumps(rows)}{tag});")
     print(f"ALTER TABLE {t} ENABLE TRIGGER USER;")
 for t in SERIAL:
     print(f"SELECT setval(pg_get_serial_sequence('{t}','id'),coalesce(max(id),0)+1,false) FROM {t};")

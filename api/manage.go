@@ -25,6 +25,7 @@ type req struct {
 	Price   int64  `json:"price"`
 	Qty     int64  `json:"qty"`
 	Amount  int64  `json:"amount"`
+	Reorder int64  `json:"reorder"`
 	Pin     string `json:"pin"`
 	Reason  string `json:"reason"`
 	Account string `json:"account"`
@@ -70,6 +71,10 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Action == "staff" && q.Party > 0 && q.Pin != "" && len(strings.TrimSpace(q.Reason)) < 3 {
 		app.Fail(w, 422, "give a reason for the PIN reset")
+		return
+	}
+	if q.Action == "item" && (q.Reorder < 0 || q.Reorder > 1_000_000_000_000) {
+		app.Fail(w, 422, "check the low stock level")
 		return
 	}
 	pinNeeded := q.Action == "mypin" || q.Action == "staff" && q.Party == 0
@@ -122,9 +127,9 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		}
 		query, args = `INSERT INTO parties(unit_id,type,name,phone) VALUES($1,$2,$3,$4)`, []any{q.Unit, q.Type, q.Name, q.Phone}
 	case "item": // same name again updates the price, not the stock
-		query = `INSERT INTO items(unit_id,name,price,stock,cost) SELECT id,$2,$3,CASE WHEN kind='cng' THEN NULL ELSE $4::bigint END,$5::bigint FROM units WHERE id=$1
-			ON CONFLICT(unit_id,name) DO UPDATE SET price=EXCLUDED.price,cost=COALESCE(NULLIF(EXCLUDED.cost,0),items.cost)`
-		args = []any{q.Unit, q.Name, q.Price, q.Qty, q.Amount}
+		query = `INSERT INTO items(unit_id,name,price,stock,cost,reorder) SELECT id,$2,$3,CASE WHEN kind='cng' THEN NULL ELSE $4::bigint END,$5::bigint,$6::bigint FROM units WHERE id=$1
+			ON CONFLICT(unit_id,name) DO UPDATE SET price=EXCLUDED.price,cost=COALESCE(NULLIF(EXCLUDED.cost,0),items.cost),reorder=EXCLUDED.reorder`
+		args = []any{q.Unit, q.Name, q.Price, q.Qty, q.Amount, q.Reorder}
 	case "nozzle":
 		query, args = `INSERT INTO nozzles(unit_id,item_id,name,reading) VALUES($1,$2,$3,$4)`, []any{q.Unit, q.Item, q.Name, q.Qty}
 	case "editnozzle": // name only; product and reading are tied to saved shifts

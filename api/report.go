@@ -28,7 +28,16 @@ const reportSQL = `SELECT json_build_object(
   LEFT JOIN pending q ON q.id=x.id AND q.status='approved'
   LEFT JOIN audit a ON a.unit_id=x.unit_id AND a.created_at=x.reversed_at AND a.detail LIKE 'Shift reversed:%'
   WHERE x.unit_id=$1` + inRange + `) t),
- 'money',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.account,x.note,x.amount FROM money x WHERE x.unit_id=$1 AND x.amount<>0` + inRange + ` ORDER BY x.created_at) t))`
+ 'money',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.account,x.note,x.amount FROM money x WHERE x.unit_id=$1 AND x.amount<>0` + inRange + ` ORDER BY x.created_at) t),
+ 'pl',(SELECT to_jsonb(t) FROM (SELECT
+  (SELECT coalesce(round(sum(-qty::numeric*(price-cost))/1000),0) FROM movements x WHERE x.unit_id=$1 AND x.kind IN('sale','reversal') AND x.cost>0` + inRange + `) margin,
+  (SELECT count(*) FROM movements x WHERE x.unit_id=$1 AND x.kind='sale' AND x.cost=0` + inRange + `) uncosted,
+  (SELECT coalesce(sum(x.amount),0) FROM expenses x WHERE x.unit_id=$1` + inRange + `) expenses) t),
+ 'products',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT i.name,coalesce(sum(-x.qty),0) qty,
+  coalesce(round(sum(-x.qty::numeric*x.price)/1000),0) sales,
+  coalesce(round(sum(-x.qty::numeric*(x.price-x.cost)) FILTER(WHERE x.cost>0)/1000),0) margin
+  FROM movements x JOIN items i ON i.id=x.item_id WHERE x.unit_id=$1 AND x.kind IN('sale','reversal')` + inRange + `
+  GROUP BY i.name HAVING coalesce(sum(-x.qty),0)<>0 ORDER BY sales DESC) t))`
 
 // Report serves date-range reports and, with backup=1, the owner's data export.
 func Report(w http.ResponseWriter, r *http.Request) {

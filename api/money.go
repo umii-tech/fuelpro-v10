@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"fuelpro/pkg/app"
 )
+
+// expenseHeads keeps office expense categories the same as shift expense heads.
+var expenseHeads = map[string]bool{"tea and food": true, "electricity": true, "repair": true, "transport": true, "cleaning": true, "other": true}
 
 const moneySQL = `SELECT json_build_object(
  'balances',(SELECT coalesce(json_object_agg(account,total),'{}') FROM (SELECT account,sum(amount) total FROM money WHERE unit_id=$1 GROUP BY account) x),
@@ -30,6 +34,7 @@ func Money(w http.ResponseWriter, r *http.Request) {
 		Party  int64  `json:"party"`
 		From   string `json:"from"`
 		To     string `json:"to"`
+		Head   string `json:"head"`
 		Amount int64  `json:"amount"`
 		Reason string `json:"reason"`
 	}
@@ -69,6 +74,22 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	good := true
+	// An office expense posts to an account; the reason names it in the audit trail.
+	if q.Action == "expense" {
+		switch q.From {
+		case "cash", "bank", "digital", "safe":
+		default:
+			app.Fail(w, 422, "choose an account paid from")
+			return
+		}
+		if len(strings.TrimSpace(q.Reason)) < 3 {
+			app.Fail(w, 422, "describe the expense")
+			return
+		}
+		if !expenseHeads[q.Head] {
+			q.Head = "other"
+		}
+	}
 	if _, err := tx.ExecContext(r.Context(), `SELECT set_config('app.actor',$1,true)`, who.Name); err != nil {
 		app.Internal(w, err)
 		return
@@ -108,6 +129,10 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	case "receive": // customer
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,-$3::bigint,'recovery' FROM parties WHERE unit_id=$1 AND id=$2 AND type='customer'`, q.Unit, q.Party, q.Amount)
 		run(`INSERT INTO money(unit_id,account,amount,note) VALUES($1,$2,$3,'customer recovery')`, q.Unit, q.To, q.Amount)
+	case "expense": // office expense paid from an account, outside any shift
+		run(`INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,$2,$3,$4)`, q.Unit, q.Head+": "+strings.TrimSpace(q.Reason), q.Amount, q.ID)
+		run(`INSERT INTO money(unit_id,account,amount,note,ref) VALUES($1,$2,-$3::bigint,'office expense',$4)`, q.Unit, q.From, q.Amount, q.ID)
+		covered(q.From)
 	case "limit":
 		run(`UPDATE parties SET credit_limit=$3 WHERE unit_id=$1 AND id=$2 AND type='customer'`, q.Unit, q.Party, q.Amount)
 	default:

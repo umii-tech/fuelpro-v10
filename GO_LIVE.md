@@ -52,7 +52,7 @@ Back up, run `db/007_ops.sql`, deploy at once. Set tank capacity under Operation
 Back up, run `db/008_pos.sql`, deploy at once. Lube product sales are now entered in POS, not in Shift Wizard. POS cash posts straight to the cash account. Settle or reject any pending Lube shift before upgrading.
 
 ## New install
-Run `db/schema.sql`, then every `db/00*.sql` file in number order.
+Run `db/schema.sql`, then every `db/0*.sql` file in number order.
 
 ## Upgrade to v13
 Back up, run `db/009_fixes.sql` (safe to repeat), deploy at once. From v10: run 009 only if 008 is already applied.
@@ -65,4 +65,34 @@ Back up, run `db/010_actor.sql` FIRST (safe to repeat), then deploy. The Reports
 
 ## v21: restore
 No migration. Backups made before v21 lack attendance, tank dips and meter resets: take a new one.
-Restore only into a new empty database (run schema.sql and every db/00*.sql first), with `tools/restore.py`. Then register, run `UPDATE owners SET org_id=<old org id> WHERE email=...;`, and set every staff PIN again.
+Restore only into a new empty database (run schema.sql and every db/0*.sql first), with `tools/restore.py`. Then register, run `UPDATE owners SET org_id=<old org id> WHERE email=...;`, and set every staff PIN again.
+
+## Upgrade to v26
+Back up, run `db/011_reorder.sql` (safe to repeat), deploy at once. Footer must show v26.
+New in this version:
+- Reports: profit and loss and a product-by-product breakdown for the chosen date range, with CSV export.
+- Dashboard: a 14-day sales chart. Each day's variance is in the bar tooltip.
+- Accounts: record an expense paid outside a shift (bank charges, repairs) straight from cash, bank, digital or safe.
+- Settings: set a low stock level per product; Stock flags products at or below it.
+- Customers: a WhatsApp reminder button on a customer's page (needs a phone number saved).
+- Install to the home screen (PWA): after one visit with signal, the app opens offline from cache.
+Entering a product again with the same name keeps the rate but re-enters the low stock level, so set it again if you leave it empty.
+
+## Upgrade to v27
+No database change, no migration. Deploy at once. Footer must show v27.
+Defect fixes only, no new features:
+- Every clock shown is Pakistan time (Asia/Karachi); server data was always stored correctly.
+- KPI cards that can break down are clickable and the drill-down rows add up to the card total.
+- Credit and recovery table: recoveries show as a positive amount with the running balance per row.
+- Owner actions show as "Owner" everywhere (audit trail, dips, meter resets, rate changes, POS report) instead of the login email.
+- Negative variance is red in every table; money keeps the "Rs. 48,654" comma format and shows paisa only when it exists.
+- Today's chips show the unit, e.g. "Petrol Rs. 306/L".
+- Owner dashboard and station dashboard have different icons; empty tables have an icon, a clear line and where useful a button.
+- Desktop forms are capped at a readable width instead of stretching full width.
+- Shift Wizard: Save stays off with a reason until a salesman is chosen, and amount rows without a name are flagged as not counted.
+- POS shows live price, stock left and cart total, and Counter sale stays off on an empty cart.
+- Customer and supplier ledgers show a running balance column; tables state their units (L / kg / pcs).
+- History is headed "History", the Reverse button is smaller and badges no longer stretch full width.
+- Reports search fields carry visible labels, export buttons sit inside their card, "Approved by" says "Not approved" when empty.
+- Labels are capitalised (Trial, Transfer, Counter sale, Office expense); salary Rs. 0 warns before saving.
+- A timed-out request says so with a retry screen instead of hanging.
