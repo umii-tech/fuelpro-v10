@@ -228,7 +228,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/icon-192.png?v=46', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=46.1', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -308,6 +308,7 @@ const pages = {
         el('button', {className: 'card text-left' + (k === detail ? ' ring-2 ring-white' : ''), onclick: () => { detail = k; render(); }}, el('p', {textContent: label}), el('p', {className: 'font-bold break-words', textContent: rs(sum(report[k], key))})))),
       table(title, showHeads, report[detail].map(r => [when(r.created_at), ...cells(r).map(c => typeof c === 'number' ? (c < 0 ? vr(c) : rs(c)) : c)]), `No ${title.toLowerCase()} in this range`,
         ro(el('button', {className: 'btn-line', textContent: 'Download CSV', onclick: () => saveCsv(`${detail}_${range.from}_${range.to}.csv`, heads, rows)}))),
+      ...(detail === 'purchases' ? [supplierMatch()] : []),
       table('Products', ['Product', `Quantity (${KINDS[unit.kind][1]})`, 'Sales', 'Margin'], (report.products || []).map(p => [p.name, qty(p.qty), rs(p.sales), rs(p.margin)]), 'No products sold in this range',
         ro(el('button', {className: 'btn-line', textContent: 'Export products CSV', onclick: () => saveCsv(`products_${range.from}_${range.to}.csv`, ['Product', 'Quantity', 'Sales', 'Margin'], (report.products || []).map(p => [p.name, p.qty / 1000, p.sales / 100, p.margin / 100]))}))),
       audit(), credit()];
@@ -524,7 +525,7 @@ const pages = {
     dip.oninput();
     // 15. Attendance: one line per staff member for the chosen day; the grid below keeps two weeks.
     const STATUS = [['present', 'P'], ['late', 'L'], ['half_day', 'H'], ['absent', 'A'], ['leave', 'V']];
-    const dayBox = dateField('day', 'Day', true, attDay);
+    const dayBox = ro(dateField('day', 'Day', true, attDay)); // choosing a day only reads
     const grid = el('div');
     const mark = async (staff, d, status) => {
       try { await manageOps({action: 'attendance', id: staff, day: d, text: status}); } // saved only when the server says so
@@ -536,6 +537,7 @@ const pages = {
       const d = dayBox.querySelector('input[type=hidden]').value, have = Object.fromEntries((ops.attendance_days || []).filter(a => a.day === d).map(a => [a.staff_id, a.status]));
       grid.replaceChildren(gridTable(`Attendance for ${dmy(d)}`, ['Staff', ...STATUS.map(([k]) => nice(k))], of('staff').map(p => [p.name, ...STATUS.map(([k, letter]) =>
         el('button', {type: 'button', className: have[p.id] === k ? 'btn sm' : 'btn-line sm', textContent: letter, ariaLabel: `${p.name}: ${nice(k)}`, title: nice(k), onclick: () => mark(p.id, d, k)}))]), 'Add staff profiles first'));
+      if (me.readonly) lockView(); // new P/L/H buttons must be locked too
     };
     dayBox.oninput = () => { const v = dayBox.querySelector('input[type=hidden]').value; if (v) { attDay = v; draw(); } };
     draw();
@@ -601,7 +603,7 @@ const pages = {
       const p = data.parties.find(x => x.id == e.target.value);
       statement.replaceChildren(...(p ? [table(`${p.name}: ${standing(p.balance, p.type)}`, ['Time (PKT)', 'Entry', 'Amount', 'Balance'], hist.ledger.filter(l => l.party_id === p.id).map(l => [whenSec(l.created_at), nice(l.note), rs(l.amount), standing(l.balance, p.type)]), 'No entries yet')] : []));
     };
-    const filter = dateField('on', 'Show one date (empty shows recent)', false, onDate);
+    const filter = ro(dateField('on', 'Show one date (empty shows recent)', false, onDate));
     filter.querySelector('input[type=text]').onchange = () => { onDate = filter.querySelector('input[type=hidden]').value; render(); }; // on change, so typing keeps focus
     return [filter,
       list('Shifts', data.shifts.filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row'}, el('p', {textContent: `${when(x.created_at)} · ${x.staff}`}), el('p', {textContent: `Sale ${rs(x.sales)}, variance ${rs(x.variance)}`}), pill(x.reversed ? 'reversed' : 'approved'),
@@ -862,7 +864,7 @@ function readonlyBanner() {
 const ro = x => { x.dataset.ro = 'ok'; return x; };
 function lockView() {
   const v = $('#view');
-  v.querySelectorAll('input, select, textarea').forEach(x => { if (!x.closest('[data-ro="ok"]') && x.type !== 'search' && !x.classList.contains('date')) x.disabled = true; });
+  v.querySelectorAll('input, select, textarea').forEach(x => { if (!x.closest('[data-ro="ok"]') && x.type !== 'search') x.disabled = true; });
   v.querySelectorAll('button').forEach(b => { if (!b.closest('[data-ro="ok"]')) b.disabled = true; });
 }
 function readonlyChanged() { if ($('#app').classList.contains('hidden')) return; render(); } // the banner in the view says it; no toast on top of it
@@ -884,6 +886,20 @@ let stationCopy = {};
 const KEYS = ['data', 'billing', 'queue', 'report', 'ops', 'cash', 'hist'];
 const cacheKey = (u, p) => `${u}|${p}${p === 'Reports' ? `|${range.from}|${range.to}` : ''}`;
 const sigOf = got => JSON.stringify(Object.fromEntries(Object.entries(got).filter(([k]) => k !== 'me')));
+// Purchases against each supplier's khata for the same range. Carriage and tip are expenses, not the supplier's bill.
+function supplierMatch() {
+  const by = {};
+  const row = name => (by[name] ||= {bill: 0, booked: 0, paid: 0, other: 0});
+  for (const p of report.purchases) row(p.supplier).bill += p.total;
+  for (const l of report.supplier) {
+    const s = row(l.name);
+    if (String(l.note).startsWith('purchase ')) s.booked += l.amount;
+    else if (l.amount < 0 && l.note !== 'reversal') s.paid -= l.amount;
+    else s.other += l.amount;
+  }
+  return table('Purchases and supplier khata', ['Supplier', 'Purchases', 'Added to khata', 'Match', 'Paid', 'Other entries', 'Khata change'],
+    Object.entries(by).map(([name, s]) => [name, rs(s.bill), rs(s.booked), s.bill === s.booked ? 'Yes' : 'No: ' + rs(s.bill - s.booked), rs(s.paid), rs(s.other), rs(s.booked - s.paid + s.other)]), 'No supplier entries in this range');
+}
 function audit() {
   const heads = ['Saved', 'Shift date', 'Shift', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
   const rows = report.audit.map(r => [when(r.created_at), dmy(r.shift_date), r.shift_type || '-', r.staff, byName(r.entered_by), byName(r.approved_by) || 'Posted directly', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
@@ -914,7 +930,7 @@ function credit() {
 // P0-03: the skeleton names the business being loaded, so old data is never mistaken for the new one.
 const skeleton = label => $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: label, role: 'status'}),
   ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))),
-  el('div', {className: 'powered'}, el('img', {src: '/icon-192.png?v=46', alt: '', width: 40, height: 40}), el('span', {textContent: 'Powered by Umar Ali · 0316-8432329'})));
+  el('div', {className: 'powered'}, el('img', {src: '/img/icon-192.png?v=46.1', alt: '', width: 40, height: 40}), el('span', {textContent: 'Powered by Umar Ali · 0316-8432329 · Pump-Nigran v46'})));
 const thisMonth = () => new Date().toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
 function go(p, push = true) {
   page = p; profile = 0;

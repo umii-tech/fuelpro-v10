@@ -11,6 +11,7 @@ var handlers = map[string]http.HandlerFunc{
 	"account":  routes.Account,
 	"approve":  routes.Approve,
 	"history":  routes.History,
+	"icon":     routes.Icon,
 	"login":    routes.Login,
 	"manage":   routes.Manage,
 	"money":    routes.Money,

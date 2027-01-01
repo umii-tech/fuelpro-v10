@@ -31,6 +31,10 @@ func main() {
 	api("purchase", handler.Purchase)
 	api("reverse", handler.Reverse)
 	api("oil", handler.Oil)
+	mux.HandleFunc("/img/", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "file=" + strings.TrimPrefix(r.URL.Path, "/img/")
+		handler.Icon(w, r)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := filepath.Join(dir, filepath.Clean(strings.TrimPrefix(r.URL.Path, "/")))
 		if r.URL.Path == "/" {
