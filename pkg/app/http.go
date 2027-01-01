@@ -76,6 +76,26 @@ func DB() *sql.DB {
 	return db
 }
 
+// Route names the API function asked for: Vercel rewrites /api/<name> to /api/index?route=<name>.
+func Route(r *http.Request) string {
+	if n := r.URL.Query().Get("route"); n != "" {
+		return n
+	}
+	return strings.TrimPrefix(r.URL.Path, "/api/")
+}
+
+// guardSQL identifies the caller in one round trip: the owner session first, else the staff
+// session, with the organisation's read-only state and the businesses this caller may touch.
+// staff = 0 marks an owner session, whose business list is every unit of the organisation.
+const guardSQL = `SELECT x.org,x.name,x.staff=0,x.staff,x.unit,x.role,o.expires_at<now(),o.saved_expiry IS NOT NULL,
+ (SELECT coalesce(string_agg(u.id::text,','),'') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=x.org AND (x.staff=0 OR u.id=x.unit))
+ FROM (
+  SELECT o.org_id org,o.email name,0::bigint staff,0::bigint unit,'owner'::text role FROM owner_sessions s JOIN owners o ON o.id=s.owner_id WHERE s.token_hash=$1 AND s.expires_at>now()
+  UNION ALL
+  SELECT st.org_id,p.name,p.id::bigint,p.unit_id::bigint,p.role FROM sessions s JOIN parties p ON p.id=s.staff_id JOIN units u ON u.id=p.unit_id JOIN stations st ON st.id=u.station_id
+  WHERE s.token_hash=$1 AND s.expires_at>now() AND p.active
+ ) x JOIN orgs o ON o.id=x.org ORDER BY x.staff LIMIT 1`
+
 // Guard checks method and owner key or staff session.
 func Guard(w http.ResponseWriter, r *http.Request, method string) (*sql.DB, Who, bool) {
 	var who Who
@@ -88,23 +108,13 @@ func Guard(w http.ResponseWriter, r *http.Request, method string) (*sql.DB, Who,
 		return nil, who, false
 	}
 	ctx, key := r.Context(), r.Header.Get("X-App-Key")
-	err := db.QueryRowContext(ctx, `SELECT o.org_id,o.email FROM owner_sessions s JOIN owners o ON o.id=s.owner_id WHERE s.token_hash=$1 AND s.expires_at>now()`, Hash(key)).Scan(&who.Org, &who.Name)
-	if err == nil {
-		who.Owner, who.Role = true, "owner"
-	} else if err == sql.ErrNoRows {
-		err = db.QueryRowContext(ctx, `SELECT p.id,p.unit_id,p.name,p.role,st.org_id FROM sessions s JOIN parties p ON p.id=s.staff_id JOIN units u ON u.id=p.unit_id JOIN stations st ON st.id=u.station_id WHERE s.token_hash=$1 AND s.expires_at>now() AND p.active`, Hash(key)).Scan(&who.Staff, &who.Unit, &who.Name, &who.Role, &who.Org)
-	}
+	var units string
+	var expired, suspended bool
+	err := db.QueryRowContext(ctx, guardSQL, Hash(key)).Scan(&who.Org, &who.Name, &who.Owner, &who.Staff, &who.Unit, &who.Role, &expired, &suspended, &units)
 	if err == sql.ErrNoRows {
 		Fail(w, 401, "please sign in again")
 		return nil, who, false
 	} else if err != nil {
-		Internal(w, err)
-		return nil, who, false
-	}
-	var units string
-	var expired bool
-	err = db.QueryRowContext(ctx, `SELECT o.expires_at<now(),coalesce((SELECT string_agg(u.id::text,',') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=o.id AND ($2::boolean OR u.id=$3)),'') FROM orgs o WHERE o.id=$1`, who.Org, who.Owner, who.Unit).Scan(&expired, &units)
-	if err != nil {
 		Internal(w, err)
 		return nil, who, false
 	}
@@ -114,9 +124,15 @@ func Guard(w http.ResponseWriter, r *http.Request, method string) (*sql.DB, Who,
 			who.Units[id] = true
 		}
 	}
-	// Expired subscriptions are read-only; payment requests stay open.
-	if expired && r.Method != http.MethodGet && r.URL.Path != "/api/account" {
-		Fail(w, 402, "subscription expired: you can view data but not add entries")
+	// An expired or suspended organisation is read-only. Two things stay open, decided by the
+	// route name so it also holds on Vercel (where every path is /api/index): the subscription
+	// page, so the business can still send a payment request, and sign-out.
+	if (expired || suspended) && r.Method != http.MethodGet && Route(r) != "account" && Route(r) != "login" {
+		msg := "subscription expired: you can view data but not add entries"
+		if suspended {
+			msg = "this business is suspended: you can view data but not add entries"
+		}
+		JSON(w, 402, map[string]any{"error": msg, "expired": expired && !suspended, "suspended": suspended})
 		return nil, who, false
 	}
 	return db, who, true

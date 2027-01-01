@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"fuelpro/pkg/app"
 )
+
+var karachi = time.FixedZone("PKT", 5*3600)
 
 // Purchase posts stock, average cost, supplier bill, carriage and tip in one transaction.
 func Purchase(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +58,27 @@ func Purchase(w http.ResponseWriter, r *http.Request) {
 	if q.Sale == 0 {
 		q.Sale = price
 	}
+	// One invoice number, one purchase: a bill entered twice would double the stock and what
+	// the supplier is owed. The check runs inside the transaction and the unique index
+	// purchases_invoice_once (db/020) backs it up if two requests race.
+	q.Invoice = strings.TrimSpace(q.Invoice)
+	var here int
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM parties WHERE unit_id=$1 AND id=$2 AND type='supplier'`, q.Unit, q.Supplier).Scan(&here); err != nil {
+		app.Fail(w, 422, "supplier not in this business")
+		return
+	}
+	if q.Invoice != "" {
+		var saved time.Time
+		err = tx.QueryRowContext(ctx, `SELECT created_at FROM purchases WHERE unit_id=$1 AND supplier_id=$2 AND lower(btrim(invoice))=lower($3) LIMIT 1`, q.Unit, q.Supplier, q.Invoice).Scan(&saved)
+		if err == nil {
+			app.Fail(w, 409, "invoice "+q.Invoice+" is already saved ("+saved.In(karachi).Format("02/01/2006")+"): each invoice number is saved once. Check the purchase history below, or use the next invoice number.")
+			return
+		}
+		if err != sql.ErrNoRows {
+			app.Internal(w, err)
+			return
+		}
+	}
 	avg := q.Rate // weighted average of old stock and this delivery
 	if stock.Valid && stock.Int64 > 0 && cost > 0 {
 		s, n := float64(stock.Int64), float64(q.Qty)
@@ -65,11 +89,15 @@ func Purchase(w http.ResponseWriter, r *http.Request) {
 		SELECT $1,unit_id,id,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 FROM parties WHERE unit_id=$2 AND id=$3 AND type='supplier' ON CONFLICT DO NOTHING`,
 		q.ID, q.Unit, q.Supplier, q.Item, q.Invoice, q.Qty, q.Rate, last, q.Sale, total, q.Carriage, q.Tip, avg, cost)
 	if err != nil {
+		if strings.Contains(err.Error(), "purchases_invoice_once") {
+			app.Fail(w, 409, "invoice "+q.Invoice+" is already saved: each invoice number is saved once")
+			return
+		}
 		app.Internal(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		app.Fail(w, 409, "already saved, or supplier not in this business")
+		app.Fail(w, 409, "this purchase was already saved: it is in the purchase history below")
 		return
 	}
 	steps := []struct {

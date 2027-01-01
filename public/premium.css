@@ -130,3 +130,71 @@ aside.top>b{display:inline-block;margin-right:8px}
 .card input[type=number][aria-label^="Days"]{max-width:110px}
 @media (min-width:768px){.toast{top:auto;bottom:16px;left:auto;right:16px;margin:0}}
 body[data-readonly] #view::before{content:"Subscription expired or suspended: view only. Your data is safe.";display:block;padding:12px 16px;border-radius:14px;background:#78350f;color:#fff;font-weight:700}
+
+/* ===== v46: Pump-Nigran ===== */
+/* Brand: the owner's icon in the top bar (the name from 400 px up), the drawer, the splash and the sign-in hero */
+.brand{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+.brand b{overflow:hidden;text-overflow:ellipsis}
+.brand img{width:32px;height:32px;flex:none;border-radius:8px}
+.brand b{display:inline-block;font-size:17px;white-space:nowrap}
+.brand-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+.side-only{display:none}
+.boot img{border-radius:26px}
+@media (max-width:399px){.brand b{display:none}}
+/* 320 px phones: the top bar keeps menu, back, bell and the business picker; the icon is in the menu drawer and on the splash */
+@media (max-width:359px){.brand{display:none}}
+@media (max-width:767px){
+  aside.top{flex-wrap:nowrap;gap:6px}
+  aside.top select{min-width:0;flex:1;text-overflow:ellipsis}
+  aside.top>#back{display:inline-block;margin-right:0}
+  aside.top>#back.hidden{display:none!important}
+  .drawer-brand{display:flex;align-items:center;gap:10px;padding:6px 10px 12px}
+  .drawer-brand img{width:40px;height:40px;border-radius:10px}
+  .drawer-brand b{font-size:20px;display:block}
+  .drawer-brand small{display:block;opacity:.7}
+}
+@media (min-width:768px){
+  /* 46. The sidebar scrolls inside itself, so its last item is reachable on a short laptop screen */
+  aside.top{max-height:calc(100dvh - 2.5rem);overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:thin}
+  #nav{overflow-y:auto;min-height:0;flex:1}
+  .navitem{min-height:40px}
+  .group{margin:10px 10px 2px}
+  .brand b{font-size:19px}
+  .brand{flex:1 1 100%;margin-right:0}
+  .side-only{display:inline-block}
+}
+/* Sign-in: the icon and the name open the page; one form at a time */
+.auth-hero{display:flex;align-items:center;gap:18px;padding:18px;background:radial-gradient(420px 220px at 100% 0,#1d4a8a,transparent 70%),linear-gradient(140deg,#14407c,#0a1630 70%)}
+.auth-hero picture{flex:none}
+.auth-hero img{width:120px;height:120px;object-fit:contain;border-radius:22px}
+.auth-hero h2{font-size:28px;font-weight:800;margin-bottom:4px}
+.auth-hero p{opacity:.85;font-size:15px}
+.auth-logo{display:block;margin-bottom:4px;border-radius:10px}
+.light .auth-hero{background:#fff}
+@media (min-width:900px){.auth-hero img{width:200px;height:200px}.auth-hero h2{font-size:36px}.auth-hero p{font-size:17px}}
+/* 46. KPI values never clip at 320 px */
+.kpis>.card p+p{font-size:clamp(17px,5.4vw,22px);overflow-wrap:anywhere}
+/* 46. The toast sits under the top bar on a phone, clear of the sticky Save button and summary */
+@media (max-width:767px){.toast{top:calc(70px + env(safe-area-inset-top,0px));bottom:auto}}
+/* 46. Read-only: one banner in plain words; the old CSS-only banner is retired */
+body[data-readonly] #view::before{content:none}
+.ro-banner{display:grid;gap:8px;padding:12px 16px;border-radius:14px;background:#78350f;color:#fff;font-weight:600}
+.ro-banner b{font-size:15px}
+.ro-banner span{font-size:14px;line-height:1.45}
+.ro-banner .btn-line{justify-self:start;background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.55);color:#fff;min-height:40px}
+.light .ro-banner{background:#fde68a;color:#4a2a08}
+.light .ro-banner .btn-line{color:#4a2a08;border-color:#4a2a08;background:#fff}
+#view input:disabled,#view select:disabled,#view button:disabled{opacity:.55}
+/* 46. Compact tables (attendance): one line per person, the first column stays put while the days scroll */
+.gridwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.grid{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.grid th,.grid td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.grid th{font-weight:600;opacity:.75;font-size:12px}
+.grid td:first-child,.grid th:first-child{text-align:left;position:sticky;left:0;z-index:1;min-width:96px;background:#0f1c38}
+.light .grid td:first-child,.light .grid th:first-child{background:#f8fafc}
+.grid .btn.sm,.grid .btn-line.sm{min-height:34px;min-width:40px}
+.st{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:99px;font-style:normal;font-weight:700;font-size:12px}
+.st-present{background:#047857;color:#fff}.st-late,.st-half_day{background:#b45309;color:#fff}.st-absent{background:#dc2626;color:#fff}.st-leave{background:#475569;color:#fff}.st-none{opacity:.35}
+/* 46. The chart is drawn at the real card width (capped on a desktop), never scaled down */
+.chart{width:100%;display:flex;justify-content:center}
+.chart svg{display:block;max-width:none;height:auto}

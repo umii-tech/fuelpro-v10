@@ -1,6 +1,6 @@
 //go:build serve
 
-// Serve the FuelPro frontend and API against a local PostgreSQL for browser testing.
+// Serve the Pump-Nigran frontend and API against a local PostgreSQL for browser testing.
 package main
 
 import (
@@ -30,6 +30,7 @@ func main() {
 	api("history", handler.History)
 	api("purchase", handler.Purchase)
 	api("reverse", handler.Reverse)
+	api("oil", handler.Oil)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := filepath.Join(dir, filepath.Clean(strings.TrimPrefix(r.URL.Path, "/")))
 		if r.URL.Path == "/" {

@@ -163,3 +163,9 @@ Back up, run `db/018_suspend.sql` (after 017) FIRST, then deploy.
 
 ## Upgrade to v45
 Back up, run `db/019_pos_account.sql` (after 018) FIRST, then deploy.
+
+## Upgrade to v46: Pump-Nigran
+1. Back up, run `db/020_v46.sql` (after 019). It adds indexes and refuses to finish if two purchases share one invoice number for the same supplier: it then lists them; keep the right one, remove the mistaken one by hand (its stock and supplier bill too), and run the file again. Safe to repeat.
+2. Deploy the whole project, including `public/` (new icons, `app.js`, `premium.css`, `manifest.webmanifest`, `sw.js`). Footer must show **v46**.
+3. On the phone, remove the old home-screen icon and add the app again (browser menu: Add to Home screen): Android keeps the old icon until then.
+4. The app is called Pump-Nigran everywhere. New invoices: one invoice number is saved once per supplier and business; the purchase screen warns before saving and the server refuses a second copy.

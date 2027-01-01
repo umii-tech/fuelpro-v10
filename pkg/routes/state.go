@@ -10,7 +10,7 @@ import (
 
 const today = `s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date`
 
-const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'pending',(SELECT coalesce(json_object_agg(unit_id,n),'{}') FROM (SELECT p.unit_id,count(*) n FROM pending p JOIN units u ON u.id=p.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND p.status='pending' AND ($1 OR ($3='manager' AND u.id=$2)) GROUP BY p.unit_id) z),'expired',(SELECT expires_at<now() FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
+const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'pending',(SELECT coalesce(json_object_agg(unit_id,n),'{}') FROM (SELECT p.unit_id,count(*) n FROM pending p JOIN units u ON u.id=p.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND p.status='pending' AND ($1 OR ($3='manager' AND u.id=$2)) GROUP BY p.unit_id) z),'expired',(SELECT expires_at<now() AND saved_expiry IS NULL FROM orgs WHERE id=$6),'suspended',(SELECT saved_expiry IS NOT NULL FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
  (SELECT u.id,u.kind,u.variance_limit,u.discount_pct,u.station_id,s.name station,CASE WHEN $3<>'salesman' THEN s.code ELSE '' END code FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
 
 const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station,u.kind,
@@ -21,28 +21,38 @@ const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station
  (SELECT coalesce(sum(l.amount),0) FROM ledger l JOIN parties p ON p.id=l.party_id WHERE l.unit_id=u.id AND p.type='supplier') payable
  FROM units u JOIN stations st ON st.id=u.station_id WHERE st.org_id=$1 ORDER BY st.name,u.id) x`
 
-// $2 is 0 for managers, or the salesman whose limited view this is.
+// $2 is 0 for managers and owners, or the salesman whose limited view this is.
+// Every figure comes from one grouped pass per table (not one subquery per party and per day),
+// so the business screen costs the same number of database round trips whatever its size.
 const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
- 'daily',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT to_char(d,'YYYY-MM-DD') AS day,
-   (SELECT coalesce(sum(s.sales),0) FROM shifts s WHERE s.unit_id=$1 AND $2=0 AND s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date)
-   +(SELECT coalesce(sum(o.total-o.refunded),0) FROM sales o WHERE o.unit_id=$1 AND $2=0 AND (o.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date) sales,
-   (SELECT coalesce(sum(s.counted-s.expected),0) FROM shifts s WHERE s.unit_id=$1 AND $2=0 AND s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date) variance
-   FROM generate_series((now() AT TIME ZONE 'Asia/Karachi')::date-interval '13 days',(now() AT TIME ZONE 'Asia/Karachi')::date,interval '1 day') d) x),
+ 'daily',(SELECT coalesce(json_agg(x),'[]') FROM (WITH days AS (SELECT d::date d FROM generate_series((now() AT TIME ZONE 'Asia/Karachi')::date-interval '13 days',(now() AT TIME ZONE 'Asia/Karachi')::date,interval '1 day') d),
+   sh AS (SELECT (created_at AT TIME ZONE 'Asia/Karachi')::date d,sum(sales) sales,sum(counted-expected) variance FROM shifts WHERE unit_id=$1 AND $2=0 AND reversed_at IS NULL
+     AND created_at>=((now() AT TIME ZONE 'Asia/Karachi')::date-13)::timestamp AT TIME ZONE 'Asia/Karachi' GROUP BY 1),
+   po AS (SELECT (created_at AT TIME ZONE 'Asia/Karachi')::date d,sum(total-refunded) sales FROM sales WHERE unit_id=$1 AND $2=0
+     AND created_at>=((now() AT TIME ZONE 'Asia/Karachi')::date-13)::timestamp AT TIME ZONE 'Asia/Karachi' GROUP BY 1)
+   SELECT to_char(days.d,'YYYY-MM-DD') AS day,coalesce(sh.sales,0)+coalesce(po.sales,0) sales,coalesce(sh.variance,0) variance
+   FROM days LEFT JOIN sh ON sh.d=days.d LEFT JOIN po ON po.d=days.d) x),
  'accounts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,type,name FROM bank_accounts WHERE unit_id=$1 AND active ORDER BY name) x),
  'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,reorder,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
  'nozzles',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT n.id,n.name,n.reading,i.name product,i.price FROM nozzles n JOIN items i ON i.id=n.item_id WHERE n.unit_id=$1 ORDER BY n.id) x),
  'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,CASE WHEN $2=0 THEN p.email ELSE '' END email,p.role,p.active,
    CASE WHEN $2=0 THEN p.salary ELSE 0 END salary,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM ledger WHERE party_id=p.id) ELSE 0 END balance,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='salary' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END adv,
-   CASE WHEN p.type='staff' AND $2=0 THEN p.salary-(SELECT coalesce(sum(CASE kind WHEN 'salary' THEN amount ELSE 0 END),0) FROM payroll WHERE staff_id=p.id AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi'))-(SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END remaining,
-   CASE WHEN p.type='staff' THEN staff_code ELSE 0 END staff_code,
-   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN -amount ELSE amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan,
-   (SELECT coalesce(sum(amount),0) FROM staff_loans l WHERE l.staff_id=p.id AND kind='loan') loan_given,
-   (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN amount WHEN 'undo_repayment' THEN -amount ELSE 0 END),0) FROM staff_loans l WHERE l.staff_id=p.id) loan_paid
-   FROM parties p WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
+   CASE WHEN $2=0 THEN coalesce(l.balance,0) ELSE 0 END balance,
+   CASE WHEN $2=0 THEN coalesce(pr.paid,0) ELSE 0 END paid,
+   CASE WHEN $2=0 THEN coalesce(pr.adv,0) ELSE 0 END adv,
+   CASE WHEN p.type='staff' AND $2=0 THEN p.salary-coalesce(pr.paid,0)-coalesce(pr.adv,0) ELSE 0 END remaining,
+   CASE WHEN p.type='staff' THEN p.staff_code ELSE 0 END staff_code,
+   coalesce(sl.loan,0) loan,
+   coalesce(sl.loan_given,0) loan_given,
+   coalesce(sl.loan_paid,0) loan_paid
+   FROM parties p
+   LEFT JOIN (SELECT party_id,sum(amount) balance FROM ledger WHERE party_id IN (SELECT id FROM parties WHERE unit_id=$1) GROUP BY 1) l ON l.party_id=p.id
+   LEFT JOIN (SELECT staff_id,sum(amount) FILTER(WHERE kind='salary') paid,sum(amount) FILTER(WHERE kind='advance') adv FROM payroll WHERE reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')
+     AND staff_id IN (SELECT id FROM parties WHERE unit_id=$1) GROUP BY 1) pr ON pr.staff_id=p.id
+   LEFT JOIN (SELECT staff_id,sum(CASE kind WHEN 'repayment' THEN -amount ELSE amount END) loan,sum(amount) FILTER(WHERE kind='loan') loan_given,
+     sum(CASE kind WHEN 'repayment' THEN amount WHEN 'undo_repayment' THEN -amount ELSE 0 END) loan_paid FROM staff_loans WHERE staff_id IN (SELECT id FROM parties WHERE unit_id=$1) GROUP BY 1) sl ON sl.staff_id=p.id
+   WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
  'shifts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.shift_type,s.reversed_at IS NOT NULL reversed,s.staff_id,p.name staff,s.entered_by,s.sales,s.counted,s.counted-s.expected variance,s.created_at FROM shifts s JOIN parties p ON p.id=s.staff_id WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
  'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
  'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),

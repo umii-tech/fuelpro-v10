@@ -1,6 +1,6 @@
 //go:build e2e
 
-// End-to-end exercise of the FuelPro v28 handlers against a real PostgreSQL.
+// End-to-end exercise of the Pump-Nigran handlers against a real PostgreSQL.
 package main
 
 import (

@@ -24,7 +24,7 @@ func SendMail(ctx context.Context, to, subject, text string) error {
 	footer := "\n\nDeveloped by Umar Tech Studio · 0316-8432329"
 	header, value := "api-key", os.Getenv("BREVO_API_KEY")
 	payload := map[string]any{
-		"sender": map[string]string{"name": "FuelPro", "email": os.Getenv("MAIL_FROM")},
+		"sender": map[string]string{"name": "Pump-Nigran", "email": os.Getenv("MAIL_FROM")},
 		"to":     []map[string]string{{"email": to}}, "subject": subject,
 		"textContent": text + footer,
 	}

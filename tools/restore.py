@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a FuelPro backup JSON into SQL for a NEW, EMPTY database.
+"""Turn a Pump-Nigran backup JSON into SQL for a NEW, EMPTY database.
 Usage: python3 restore.py backup.json > restore.sql
        psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f restore.sql
 It never deletes or overwrites: it stops if any station already exists."""

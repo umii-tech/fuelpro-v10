@@ -1,4 +1,4 @@
-# FuelPro ERP (Go + Tailwind + PostgreSQL, Vercel)
+# Pump-Nigran (Go + Tailwind + PostgreSQL, Vercel)
 1. Follow "Install or upgrade" in GO_LIVE.md to set up the database.
 2. Push to GitHub and import into Vercel (preset: Other).
 3. Env vars: `DATABASE_URL` (pooled, sslmode=require) and `APP_KEY` (owner key, long and random).

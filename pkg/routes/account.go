@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"fuelpro/pkg/app"
@@ -32,7 +33,7 @@ type acct struct {
 
 var plans = map[string]int{"basic": 1, "growth": 3, "pro": 5}
 
-const accountSQL = `SELECT json_build_object('org',(SELECT row_to_json(x) FROM (SELECT name,plan,station_limit,expires_at,expires_at<now() expired,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE id=$1) x),
+const accountSQL = `SELECT json_build_object('org',(SELECT row_to_json(x) FROM (SELECT name,plan,station_limit,expires_at,expires_at<now() expired,(o.saved_expiry IS NOT NULL) suspended,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE id=$1) x),
  'payments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.org_id,o.name,p.plan,p.txn_ref,p.status,p.created_at FROM payments p JOIN orgs o ON o.id=p.org_id WHERE p.org_id=$1 OR $2 ORDER BY p.id DESC LIMIT 100) x),
  'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT string_agg(email,', ' ORDER BY id) FROM owners WHERE org_id=o.id) emails,(SELECT count(*) FROM stations WHERE org_id=o.id) stations,(SELECT max(last_login) FROM owners WHERE org_id=o.id) last_login,(SELECT coalesce(json_agg(l),'[]') FROM (SELECT actor,detail,created_at FROM licence_log WHERE org_id=o.id ORDER BY id DESC LIMIT 20) l) log,(o.saved_expiry IS NOT NULL) suspended FROM orgs o WHERE $2 ORDER BY id) x))`
 
@@ -154,11 +155,23 @@ func Account(w http.ResponseWriter, r *http.Request) {
 	case q.Action == "pay" && plans[q.Plan] > 0 && len(q.Ref) >= 6:
 		res, err = db.ExecContext(ctx, `INSERT INTO payments(org_id,plan,txn_ref) VALUES($1,$2,$3)`, who.Org, q.Plan, q.Ref)
 	case q.Action == "term" && platform && len(q.Reason) >= 3 && q.Days >= 0 && q.Days <= 366:
-		// Days 0 suspends (read-only); otherwise the term is extended.
-		res, err = db.ExecContext(ctx, `WITH u AS (UPDATE orgs SET saved_expiry=CASE WHEN $2=0 THEN coalesce(saved_expiry,expires_at) END,
+		// Days 0 suspends (read-only, the real expiry date is kept); any extension also lifts a
+		// suspension, because a business that has just been given time is open for work again.
+		var wasSuspended bool
+		if err = db.QueryRowContext(ctx, `SELECT saved_expiry IS NOT NULL FROM orgs WHERE id=$1`, q.ID).Scan(&wasSuspended); err != nil {
+			app.Fail(w, 422, "business not found")
+			return
+		}
+		detail := "Extended " + strconv.Itoa(q.Days) + " days"
+		if q.Days == 0 {
+			detail = "Suspended"
+		} else if wasSuspended {
+			detail += ", suspension lifted"
+		}
+		res, err = db.ExecContext(ctx, `WITH u AS (UPDATE orgs SET saved_expiry=CASE WHEN $2=0 THEN coalesce(saved_expiry,expires_at) ELSE NULL END,
 			expires_at=CASE WHEN $2=0 THEN least(now(),expires_at) ELSE greatest(coalesce(saved_expiry,expires_at),now())+make_interval(days=>$2) END,
 			platform_note=$3 WHERE id=$1 RETURNING id)
-			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$4,CASE WHEN $2=0 THEN 'Suspended' ELSE 'Extended '||$2::text||' days' END||' ('||$3||')' FROM u`, q.ID, q.Days, who.Name+": "+q.Reason, who.Name)
+			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$4,$5::text||' ('||$3||')' FROM u`, q.ID, q.Days, who.Name+": "+q.Reason, who.Name, detail)
 	case q.Action == "plan" && platform && len(q.Reason) >= 3 && (plans[q.Plan] > 0 || q.Plan == "enterprise" || q.Plan == "trial"):
 		res, err = db.ExecContext(ctx, `WITH u AS (UPDATE orgs SET plan=$2::text,station_limit=CASE $2::text WHEN 'trial' THEN 1 WHEN 'basic' THEN 1 WHEN 'growth' THEN 3 WHEN 'pro' THEN 5 ELSE 100 END WHERE id=$1 RETURNING id)
 			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$3,'Plan changed to '||$2::text||' ('||$4::text||')' FROM u`, q.ID, q.Plan, who.Name, q.Reason)
@@ -248,7 +261,7 @@ func mailLink(ctx context.Context, db *sql.DB, email, kind string) (bool, error)
 	if n, _ := res.RowsAffected(); n != 1 {
 		return false, nil
 	}
-	if err = app.SendMail(ctx, email, "FuelPro: "+kind+" your account", "Open this link:\n"+os.Getenv("APP_URL")+"/#"+kind+"="+token); err != nil {
+	if err = app.SendMail(ctx, email, "Pump-Nigran: "+kind+" your account", "Open this link:\n"+os.Getenv("APP_URL")+"/#"+kind+"="+token); err != nil {
 		// Drop the unsent token so the next try is not throttled.
 		db.ExecContext(ctx, `DELETE FROM email_tokens WHERE token_hash=$1`, app.Hash(token))
 		return false, err
