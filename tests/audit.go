@@ -15,7 +15,7 @@ import (
 	"os"
 	"strings"
 
-	handler "fuelpro/api"
+	handler "fuelpro/pkg/routes"
 )
 
 var fail int

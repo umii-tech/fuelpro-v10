@@ -4,42 +4,33 @@ import (
 	"net/http"
 	"strings"
 
-	"fuelpro/pkg/handlers"
+	"fuelpro/pkg/routes"
 )
 
-// Handler routes every /api/<name> request to its handler, so the whole
-// API is one serverless function instead of thirteen.
+var handlers = map[string]http.HandlerFunc{
+	"account":  routes.Account,
+	"approve":  routes.Approve,
+	"history":  routes.History,
+	"login":    routes.Login,
+	"manage":   routes.Manage,
+	"money":    routes.Money,
+	"ops":      routes.Ops,
+	"purchase": routes.Purchase,
+	"report":   routes.Report,
+	"reverse":  routes.Reverse,
+	"shifts":   routes.Shifts,
+	"state":    routes.State,
+}
+
+// Handler serves every /api/<name> request; vercel.json rewrites them here.
 func Handler(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(r.URL.Path, "/api/")
-	if i := strings.IndexByte(name, '/'); i >= 0 {
-		name = name[:i]
+	name := r.URL.Query().Get("route")
+	if name == "" {
+		name = strings.TrimPrefix(r.URL.Path, "/api/")
 	}
-	switch name {
-	case "account":
-		handlers.Account(w, r)
-	case "approve":
-		handlers.Approve(w, r)
-	case "history":
-		handlers.History(w, r)
-	case "login":
-		handlers.Login(w, r)
-	case "manage":
-		handlers.Manage(w, r)
-	case "money":
-		handlers.Money(w, r)
-	case "ops":
-		handlers.Ops(w, r)
-	case "purchase":
-		handlers.Purchase(w, r)
-	case "report":
-		handlers.Report(w, r)
-	case "reverse":
-		handlers.Reverse(w, r)
-	case "shifts":
-		handlers.Shifts(w, r)
-	case "state":
-		handlers.State(w, r)
-	default:
-		http.NotFound(w, r)
+	if h, ok := handlers[name]; ok {
+		h(w, r)
+		return
 	}
+	http.NotFound(w, r)
 }

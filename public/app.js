@@ -314,6 +314,7 @@ const pages = {
       form('Payment request', [select('plan', 'Plan', PLANS.map(([id, name]) => ({id, name}))), input('ref', 'Transaction ID', 'text')], async v => { await api('account', {action: 'pay', plan: v.plan, ref: v.ref}); return 'Payment pending approval'; }, 'Send request'),
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
+      ...(me.platform ? [el('p', {className: 'card', textContent: 'Signed in as PLATFORM OWNER. Normal business accounts do not see the list below.'})] : []),
       ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
         el('button', {className: 'btn', textContent: 'Unlock + send reset link', onclick: () => api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true))}),
         el('div', {className: 'grid grid-cols-2 gap-2'}, ...[['Extend 30 days', 30, 'btn'], ['Suspend', 0, 'btn-bad']].map(([label, days, tone]) => el('button', {className: tone, textContent: label, onclick: async () => {
@@ -523,7 +524,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
     }, 'Pay');
     const installments = () => data.loans.filter(l => l.kind === 'repayment').reduce((t, l) => t + l.amount, 0);
     return [el('button', {className: 'btn', textContent: 'Back to staff', onclick: () => { profile = 0; render(); }}),
-      stats([['Salary', rs(p.salary)], ['Salary paid this month', rs(p.paid)], ['Remaining salary', rs(p.remaining)], ['Advances this month', rs(p.adv || 0)], ['Recent variance', rs(sum(live, 'variance')), () => [['Date', 'Salesman', 'Variance'], live.map(s => [when(s.created_at), s.staff, vr(s.variance)])]]]),
+      stats([['Salary', rs(p.salary)], [`Salary paid in ${thisMonth()}`, rs(p.paid)], ['Remaining salary', rs(p.remaining)], [`Advances in ${thisMonth()}`, rs(p.adv || 0)], ['Recent variance', rs(sum(live, 'variance')), () => [['Date', 'Salesman', 'Variance'], live.map(s => [when(s.created_at), s.staff, vr(s.variance)])]]]),
       stats([['Loan balance', rs(p.loan)], ['Loan installments paid', rs(installments()), () => [['Date', 'By', 'Amount'], data.loans.filter(l => l.kind === 'repayment').map(l => [when(l.created_at), byName(l.actor), rs(l.amount)])]],
         ['Loan given', rs(data.loans.filter(l => l.kind === 'loan').reduce((t, l) => t + l.amount, 0)), () => [['Date', 'By', 'Amount', 'Note'], data.loans.filter(l => l.kind === 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.amount), l.note])]]]),
       paid,
@@ -692,6 +693,7 @@ async function refresh() {
 // P0-03: the old screen goes away at once and the skeleton names the business being loaded, so old data is never mistaken for the new one.
 const skeleton = label => $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: label, role: 'status'}),
   ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
+const thisMonth = () => new Date().toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
 function go(p, push = true) {
   page = p; profile = 0;
   window.scrollTo(0, 0);

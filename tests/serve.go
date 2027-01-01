@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	handler "fuelpro/api"
+	handler "fuelpro/pkg/routes"
 )
 
 func main() {

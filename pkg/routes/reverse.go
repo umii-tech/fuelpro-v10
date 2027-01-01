@@ -1,0 +1,97 @@
+package routes
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"fuelpro/pkg/app"
+)
+
+// Reverse undoes a wrong shift: readings, stock and ledger. The original stays on record.
+func Reverse(w http.ResponseWriter, r *http.Request) {
+	db, who, ok := app.Guard(w, r, http.MethodPost)
+	if !ok {
+		return
+	}
+	var q struct {
+		Unit   int64  `json:"unit"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) != nil || len(strings.TrimSpace(q.Reason)) < 3 {
+		app.Fail(w, 422, "a reason is required")
+		return
+	}
+	if !who.Manages(q.Unit) {
+		app.Fail(w, 404, "not found")
+		return
+	}
+	ctx := r.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var raw []byte
+	var staff int64
+	err = tx.QueryRowContext(ctx, `UPDATE shifts SET reversed_at=now(),reversed_by=$3 WHERE id=$1 AND unit_id=$2 AND reversed_at IS NULL RETURNING input,staff_id`, q.ID, q.Unit, who.Name).Scan(&raw, &staff)
+	if err != nil {
+		app.Fail(w, 409, "shift not found or already reversed")
+		return
+	}
+	if !who.Owner && staff == who.Staff {
+		app.Fail(w, 403, "another person must reverse your own shift")
+		return
+	}
+	var in app.Input
+	if err = json.Unmarshal(raw, &in); err != nil {
+		app.Internal(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, `SELECT set_config('app.ref',$1,true)`, q.ID)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO expenses(unit_id,category,amount,ref) SELECT unit_id,'reversed expense',-amount,ref FROM expenses WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
+	}
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	for _, l := range in.Lines {
+		var item int64
+		// Only the latest shift on a nozzle can be reversed.
+		err = tx.QueryRowContext(ctx, `UPDATE nozzles SET reading=$1 WHERE id=$2 AND unit_id=$3 AND reading=$4 RETURNING item_id`, l.Opening, l.NozzleID, q.Unit, l.Closing).Scan(&item)
+		if err != nil {
+			app.Fail(w, 409, "reverse the newer shift on this nozzle first")
+			return
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE items SET stock=stock+$1,sold=sold-$1 WHERE id=$2`, l.Closing-l.Opening-l.Test, item); err != nil {
+			app.Internal(w, err)
+			return
+		}
+	}
+	for _, s := range in.Items {
+		if _, err = tx.ExecContext(ctx, `UPDATE items SET stock=stock+$1,sold=sold-$1 WHERE id=$2 AND unit_id=$3`, s.Qty, s.ItemID, q.Unit); err != nil {
+			app.Internal(w, err)
+			return
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,ref) SELECT unit_id,account,-amount,'reversal',ref FROM money WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,party_id,-amount,'reversal' FROM ledger WHERE shift_ref=$1`, q.ID)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO audit(unit_id,staff_id,actor,detail) VALUES($1,$2,$3,$4)`, q.Unit, staff, who.Name, "Shift reversed: "+q.Reason)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	app.JSON(w, 200, map[string]bool{"ok": true})
+}
