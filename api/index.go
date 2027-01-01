@@ -33,8 +33,6 @@ func Handler(w http.ResponseWriter, r *http.Request) {
 		handlers.Purchase(w, r)
 	case "report":
 		handlers.Report(w, r)
-	case "restore":
-		handlers.Restore(w, r)
 	case "reverse":
 		handlers.Reverse(w, r)
 	case "shifts":
