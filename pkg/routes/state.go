@@ -38,12 +38,14 @@ const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
    CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END adv,
    CASE WHEN p.type='staff' AND $2=0 THEN p.salary-(SELECT coalesce(sum(CASE kind WHEN 'salary' THEN amount ELSE 0 END),0) FROM payroll WHERE staff_id=p.id AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi'))-(SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END remaining,
    CASE WHEN p.type='staff' THEN staff_code ELSE 0 END staff_code,
-   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN -amount ELSE amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan
+   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN -amount ELSE amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan,
+   (SELECT coalesce(sum(amount),0) FROM staff_loans l WHERE l.staff_id=p.id AND kind='loan') loan_given,
+   (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN amount WHEN 'undo_repayment' THEN -amount ELSE 0 END),0) FROM staff_loans l WHERE l.staff_id=p.id) loan_paid
    FROM parties p WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
  'shifts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.shift_type,s.reversed_at IS NOT NULL reversed,s.staff_id,p.name staff,s.entered_by,s.sales,s.counted,s.counted-s.expected variance,s.created_at FROM shifts s JOIN parties p ON p.id=s.staff_id WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
  'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
  'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
- 'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
+ 'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
  'payroll',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT pr.id,pr.staff_id,pr.kind,pr.amount,pr.loan,pr.account,pr.created_at,pr.reversed_at IS NOT NULL reversed FROM payroll pr JOIN parties p2 ON p2.id=pr.staff_id WHERE pr.unit_id=$1 AND ($2=0 OR pr.staff_id=$2) ORDER BY pr.id DESC LIMIT 100) x))`
 
 func State(w http.ResponseWriter, r *http.Request) {

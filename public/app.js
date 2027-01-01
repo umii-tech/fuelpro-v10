@@ -124,7 +124,7 @@ const stats = pairs => {
   const detail = el('div');
   const card = ([k, v, rows]) => el(rows ? 'button' : 'div', {className: 'card text-left', ...(rows ? {type: 'button', 'aria-label': `${nice(k)}: show the rows`, onclick: () => { detail.replaceChildren(table(k, ...rows())); detail.scrollIntoView({block: 'nearest'}); }} : {})},
     el('p', {textContent: nice(k)}), el('p', {className: 'text-xl font-bold break-words', textContent: v}), ...(rows ? [el('small', {className: 'drill', textContent: 'Show rows ▾'})] : []));
-  return el('div', {className: 'space-y-3'}, el('div', {className: 'kpis grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.map(card)), detail);
+  return el('div', {className: 'space-y-3'}, el('div', {className: 'kpis grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.filter(c => !(unit?.kind === 'lube' && String(c[0]).startsWith('Sales, last'))).map(card)), detail);
 };
 const perStation = key => () => [['Station', 'Amount'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u[key])])];
 const balances = type => () => [['Name', 'Balance'], of(type).filter(p => p.balance).map(p => [p.name, rs(p.balance)])];
@@ -510,8 +510,11 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
   Staff: () => {
     const p = of('staff').find(x => x.id === profile);
     if (!p) { const add = form('Add staff profile', staffFields(), async v => { const r = await saveStaff(v); return `Saved. Sign in with Station Code ${me.units.find(u => u.id === unit.id)?.code || ''} and Staff ID ${r.staff_id}`; }, 'Save staff'); salaryWarn(add);
-      return [table('Staff', ['Name', 'Login Staff ID', 'Role', 'Salary', 'Status'], of('staff').map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; render(); }}), String(x.staff_code), x.role, rs(x.salary), x.active ? 'Active' : 'Disabled']), 'No staff profiles yet'), add]; }
+      return [table('Staff', ['Name', 'Login Staff ID', 'Role', 'Salary', 'Status'], of('staff').map(x => [el('button', {className: 'btn-line', textContent: x.name, onclick: () => { profile = x.id; payId = crypto.randomUUID(); render(); }}), String(x.staff_code), x.role, rs(x.salary), x.active ? 'Active' : 'Disabled']), 'No staff profiles yet'), add]; }
     const mine = data.shifts.filter(s => s.staff_id === p.id), live = mine.filter(s => !s.reversed);
+    // The response covers the whole business: show only this person's entries.
+    const loans = data.loans.filter(l => l.staff_id === p.id), pays = (data.payroll || []).filter(r => r.staff_id === p.id);
+    const monthOf = d => new Date(d).toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
     const accounts = ['cash', 'bank', 'digital', 'safe'].map(x => ({id: x, name: x}));
     const edit = form('Edit profile', [...staffFields(p), input('reason', 'Reason, needed if PIN changes', 'text', false), select('active', 'Account', [{id: '1', name: 'Active'}, {id: '0', name: 'Disabled'}], p.active ? '1' : '0')], v => saveStaff(v, {party: p.id, active: v.active === '1'}), 'Save changes');
     salaryWarn(edit);
@@ -522,11 +525,10 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
       payId = crypto.randomUUID();
       return r.already ? 'This payment was already saved earlier' : n(v.loan, 100) > 0 ? `Paid. Cash out ${rs(n(v.amount, 100) - n(v.loan, 100))}, loan installment ${rs(n(v.loan, 100))}` : 'Paid';
     }, 'Pay');
-    const installments = () => data.loans.filter(l => l.kind === 'repayment').reduce((t, l) => t + l.amount, 0);
     return [el('button', {className: 'btn', textContent: 'Back to staff', onclick: () => { profile = 0; render(); }}),
       stats([['Salary', rs(p.salary)], [`Salary paid in ${thisMonth()}`, rs(p.paid)], ['Remaining salary', rs(p.remaining)], [`Advances in ${thisMonth()}`, rs(p.adv || 0)], ['Recent variance', rs(sum(live, 'variance')), () => [['Date', 'Salesman', 'Variance'], live.map(s => [when(s.created_at), s.staff, vr(s.variance)])]]]),
-      stats([['Loan balance', rs(p.loan)], ['Loan installments paid', rs(installments()), () => [['Date', 'By', 'Amount'], data.loans.filter(l => l.kind === 'repayment').map(l => [when(l.created_at), byName(l.actor), rs(l.amount)])]],
-        ['Loan given', rs(data.loans.filter(l => l.kind === 'loan').reduce((t, l) => t + l.amount, 0)), () => [['Date', 'By', 'Amount', 'Note'], data.loans.filter(l => l.kind === 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.amount), l.note])]]]),
+      stats([['Loan balance', rs(p.loan)], ['Loan installments paid', rs(p.loan_paid), () => [['Date', 'By', 'Amount'], loans.filter(l => l.kind !== 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.kind === 'repayment' ? l.amount : -l.amount)])]],
+        ['Loan given', rs(p.loan_given), () => [['Date', 'By', 'Amount', 'Note'], loans.filter(l => l.kind === 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.amount), l.note])]]]),
       paid,
       ...(me.owner ? [form('Give a staff loan', [input('amount', 'Loan amount (Rs.)'), input('reason', 'Purpose', 'text'), select('account', 'Paid from', accounts, 'cash')],
         async v => { const r = await manage({action: 'loan', party: p.id, amount: n(v.amount, 100), reason: v.reason, account: v.account, id: payId}); payId = crypto.randomUUID(); return r.already ? 'This loan was already recorded' : 'Loan recorded'; }, 'Give loan')] : []),
@@ -539,7 +541,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
           };
           return b;
         };
-        return table('Salary and advance payments', ['Time (PKT)', 'Type', 'Amount', 'Loan installment', 'From', 'Status', ''], (data.payroll || []).map(r => [when(r.created_at), nice(r.kind), rs(r.amount), r.loan ? rs(r.loan) : '-', nice(r.account), r.reversed ? 'Reversed' : 'Current', me.owner && !r.reversed ? reverse(r) : '-']), 'No salary or advance payments yet');
+        return table('Salary and advance payments', ['Time (PKT)', 'Month counted', 'Type', 'Amount', 'Loan installment', 'From', 'Status', ''], pays.map(r => [when(r.created_at), monthOf(r.created_at), nice(r.kind), rs(r.amount), r.loan ? rs(r.loan) : '-', nice(r.account), r.reversed ? 'Reversed' : 'Current', me.owner && !r.reversed ? reverse(r) : '-']), 'No salary or advance payments yet');
       })(),
       el('button', {className: 'btn', textContent: 'Print salary slip', onclick: async () => {
         try {
@@ -552,7 +554,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
           print();
         } catch (e) { show(e.message, true); }
       }}),
-      list(`${p.name}: shifts`, mine.map(shiftRow)), list('Loan and salary entries', data.loans.map(l => el('div', {className: 'row'}, el('p', {textContent: `${when(l.created_at)} · ${nice(l.kind)} ${rs(l.amount)}${l.note ? ' · ' + l.note : ''}`}), el('p', {textContent: `by ${byName(l.actor)}`})))), list('Audit trail', data.audit.filter(a => a.staff_id === p.id).map(a => `${when(a.created_at)} ${a.detail} (by ${byName(a.actor)})`)),
+      list(`${p.name}: shifts`, mine.map(shiftRow)), list('Loan and salary entries', loans.map(l => el('div', {className: 'row'}, el('p', {textContent: `${when(l.created_at)} · ${nice(l.kind)} ${rs(l.amount)}${l.note ? ' · ' + l.note : ''}`}), el('p', {textContent: `by ${byName(l.actor)}`})))), list('Audit trail', data.audit.filter(a => a.staff_id === p.id).map(a => `${when(a.created_at)} ${a.detail} (by ${byName(a.actor)})`)),
       edit];
   },
   'My record': () => [list('Shift requests', data.requests.map(r => el('div', {className: 'row'}, el('p', {textContent: `${when(r.created_at)}${r.decided_at ? ' · ' + r.decided_by : ''} ${r.note}`}), pill(r.status)))), list('My shifts', data.shifts.map(shiftRow))],

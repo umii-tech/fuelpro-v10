@@ -120,7 +120,7 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	case "open_account":
 		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,$2,$3,'opening balance' WHERE NOT EXISTS(SELECT 1 FROM money WHERE unit_id=$1 AND account=$2 AND note='opening balance')`, q.Unit, q.To, q.Amount)
 	case "transfer":
-		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,a,v,CASE WHEN v<0 THEN 'transfer to '||$3 ELSE 'transfer from '||$2 END FROM (VALUES($2::text,-$4::bigint),($3::text,$4::bigint)) t(a,v) WHERE $2::text<>$3::text`, q.Unit, q.From, q.To, q.Amount)
+		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,a,v,CASE WHEN v<0 THEN 'transfer to '||$3||': '||$5 ELSE 'transfer from '||$2||': '||$5 END FROM (VALUES($2::text,-$4::bigint),($3::text,$4::bigint)) t(a,v) WHERE $2::text<>$3::text`, q.Unit, q.From, q.To, q.Amount, strings.TrimSpace(q.Reason))
 		covered(q.From)
 	case "pay": // supplier
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,-$3::bigint,'payment' FROM parties WHERE unit_id=$1 AND id=$2 AND type='supplier'`, q.Unit, q.Party, q.Amount)
