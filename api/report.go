@@ -31,8 +31,9 @@ const reportSQL = `SELECT json_build_object(
  'money',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.account,x.note,x.amount FROM money x WHERE x.unit_id=$1 AND x.amount<>0` + inRange + ` ORDER BY x.created_at) t),
  'pl',(SELECT to_jsonb(t) FROM (SELECT
   (SELECT coalesce(round(sum(-qty::numeric*(price-cost))/1000),0) FROM movements x WHERE x.unit_id=$1 AND x.kind IN('sale','reversal') AND x.cost>0` + inRange + `) margin,
+  (SELECT coalesce(sum(x.amount),0) FROM expenses x WHERE x.unit_id=$1 AND x.category='discount'` + inRange + `) discount,
   (SELECT count(*) FROM movements x WHERE x.unit_id=$1 AND x.kind='sale' AND x.cost=0` + inRange + `) uncosted,
-  (SELECT coalesce(sum(x.amount),0) FROM expenses x WHERE x.unit_id=$1` + inRange + `) expenses) t),
+  (SELECT coalesce(sum(x.amount),0) FROM expenses x WHERE x.unit_id=$1 AND x.category<>'discount'` + inRange + `) expenses) t),
  'products',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT i.name,coalesce(sum(-x.qty),0) qty,
   coalesce(round(sum(-x.qty::numeric*x.price)/1000),0) sales,
   coalesce(round(sum(-x.qty::numeric*(x.price-x.cost)) FILTER(WHERE x.cost>0)/1000),0) margin
@@ -55,7 +56,7 @@ func Report(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := []string{`'stations',(SELECT coalesce(json_agg(s),'[]') FROM stations s WHERE org_id=$1)`,
 			`'units',(SELECT coalesce(json_agg(u),'[]') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`}
-		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "meter_resets"} {
+		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "meter_resets", "staff_loans"} {
 			// Table names come from this fixed list; secrets are stripped from every row.
 			parts = append(parts, `'`+t+`',(SELECT coalesce(json_agg(to_jsonb(x)-'pin_hash'-'fails'-'locked_until'),'[]') FROM `+t+` x JOIN units u ON u.id=x.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`)
 		}

@@ -61,9 +61,9 @@ func Purchase(w http.ResponseWriter, r *http.Request) {
 		avg = int64((s*float64(cost)+n*float64(q.Rate))/(s+n) + 0.5)
 	}
 	total := app.Value(q.Qty, q.Rate)
-	res, err := tx.ExecContext(ctx, `INSERT INTO purchases(id,unit_id,supplier_id,item_id,invoice,qty,rate,old_rate,sale_rate,total,carriage,tip)
-		SELECT $1,unit_id,id,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM parties WHERE unit_id=$2 AND id=$3 AND type='supplier' ON CONFLICT DO NOTHING`,
-		q.ID, q.Unit, q.Supplier, q.Item, q.Invoice, q.Qty, q.Rate, last, q.Sale, total, q.Carriage, q.Tip)
+	res, err := tx.ExecContext(ctx, `INSERT INTO purchases(id,unit_id,supplier_id,item_id,invoice,qty,rate,old_rate,sale_rate,total,carriage,tip,cost,old_cost)
+		SELECT $1,unit_id,id,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 FROM parties WHERE unit_id=$2 AND id=$3 AND type='supplier' ON CONFLICT DO NOTHING`,
+		q.ID, q.Unit, q.Supplier, q.Item, q.Invoice, q.Qty, q.Rate, last, q.Sale, total, q.Carriage, q.Tip, avg, cost)
 	if err != nil {
 		app.Internal(w, err)
 		return

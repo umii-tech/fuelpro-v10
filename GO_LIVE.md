@@ -96,3 +96,16 @@ Defect fixes only, no new features:
 - Reports search fields carry visible labels, export buttons sit inside their card, "Approved by" says "Not approved" when empty.
 - Labels are capitalised (Trial, Transfer, Counter sale, Office expense); salary Rs. 0 warns before saving.
 - A timed-out request says so with a retry screen instead of hanging.
+
+## Upgrade to v28
+1. **Back up first**, then run `db/012_v28.sql` once (safe to repeat), and deploy at once. Footer must show v28.
+2. What the migration does: staff advances stop counting as an expense (past advance rows are removed from expenses; cash history is unchanged), a staff loan table is added, purchases remember the cost before and after each delivery, every station gets a Station Code and every staff member gets a new random five-digit Staff ID.
+3. **Staff sign in differently now: Station Code + Staff ID + PIN.** The Station Code is on Settings and the Staff IDs are on the Staff page. Tell every staff member their new Staff ID before they next sign in.
+4. Backup restore is now in the app: Settings (owner) → Restore a backup into this business. It only works while the business has no stations, so it never overwrites anything, and it asks for the business name to confirm. Files above Vercel's 4.5 MB request limit cannot be uploaded; use `tools/restore.py` for those.
+
+Who may do what (decided and applied in v28):
+- Owner: everything, including backups, restore, station code, staff loans, opening balances, udhaar limits, meter resets, password.
+- Manager: Shift Wizard, approvals, POS, Accounts (transfers, supplier payments, customer receipts, office expenses), stock, purchases, History, Reports, Operations (dips, capacity, attendance), customers, suppliers, staff profiles of salesmen, and Settings for products, rates, nozzles and the cash variance limit. No backup, restore, station code, loans, opening balances, udhaar limits, meter resets or password.
+- Salesman: own Shift Wizard, POS, own record and own PIN. Costs, salaries and profit are never sent to a salesman's browser.
+
+Urdu: there is no Urdu option. The one Urdu message was replaced with English.

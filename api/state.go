@@ -11,7 +11,7 @@ import (
 const today = `s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date`
 
 const meSQL = `SELECT json_build_object('owner',$1::boolean,'platform',$5::boolean,'pending',(SELECT coalesce(json_object_agg(unit_id,n),'{}') FROM (SELECT p.unit_id,count(*) n FROM pending p JOIN units u ON u.id=p.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND p.status='pending' AND ($1 OR ($3='manager' AND u.id=$2)) GROUP BY p.unit_id) z),'expired',(SELECT expires_at<now() FROM orgs WHERE id=$6),'role',$3::text,'staff',$4::bigint,'units',(SELECT coalesce(json_agg(x),'[]') FROM
- (SELECT u.id,u.kind,u.variance_limit,u.discount_pct,u.station_id,s.name station FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
+ (SELECT u.id,u.kind,u.variance_limit,u.discount_pct,u.station_id,s.name station,CASE WHEN $3<>'salesman' THEN s.code ELSE '' END code FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$6 AND ($1 OR u.id=$2) ORDER BY s.name,u.id) x))`
 
 const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station,u.kind,
  (SELECT coalesce(sum(sales),0) FROM shifts s WHERE s.unit_id=u.id AND ` + today + `)+(SELECT coalesce(sum(total-refunded),0) FROM sales s WHERE s.unit_id=u.id AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date) sales,
@@ -34,11 +34,15 @@ const unitSQL = `SELECT json_build_object(
  'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,p.role,p.active,
    CASE WHEN $2=0 THEN p.salary ELSE 0 END salary,
    CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM ledger WHERE party_id=p.id) ELSE 0 END balance,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='salary' AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid,
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END adv,
+   CASE WHEN p.type='staff' THEN staff_code ELSE 0 END staff_code,
+   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'loan' THEN amount ELSE -amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan
    FROM parties p WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
  'shifts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.shift_type,s.reversed_at IS NOT NULL reversed,s.staff_id,p.name staff,s.entered_by,s.sales,s.counted,s.counted-s.expected variance,s.created_at FROM shifts s JOIN parties p ON p.id=s.staff_id WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
  'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
- 'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x))`
+ 'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
+ 'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x))`
 
 func State(w http.ResponseWriter, r *http.Request) {
 	db, who, ok := app.Guard(w, r, http.MethodGet)

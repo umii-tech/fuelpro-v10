@@ -6,15 +6,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"fuelpro/pkg/app"
 )
 
-// Login exchanges staff ID and PIN for a 12 hour session. Five wrong PINs lock for 15 minutes.
+// Login exchanges Station Code + Staff ID + PIN for a 12 hour session.
+// The staff ID is a random code issued per person, so it cannot be counted up.
+// Five wrong PINs lock the profile for 15 minutes.
 func Login(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		Staff int64  `json:"staff_id"`
-		Pin   string `json:"pin"`
+		Station string `json:"station"`
+		Staff   int64  `json:"staff_id"`
+		Pin     string `json:"pin"`
 	}
 	db := app.DB()
 	if r.Method == http.MethodDelete && db != nil {
@@ -29,20 +33,30 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		app.Fail(w, 400, "invalid request")
 		return
 	}
+	// Station code and staff ID must belong to the same station; the answer never says which part was wrong.
+	var id int64
+	err := db.QueryRowContext(r.Context(), `SELECT p.id FROM parties p JOIN units u ON u.id=p.unit_id JOIN stations s ON s.id=u.station_id
+		WHERE p.staff_code=$1 AND p.type='staff' AND upper(s.code)=upper($2)`, q.Staff, strings.ToUpper(strings.TrimSpace(q.Station))).Scan(&id)
+	if err != nil && err != sql.ErrNoRows {
+		app.Internal(w, err)
+		return
+	}
 	var good bool
-	err := db.QueryRowContext(r.Context(), `UPDATE parties SET
-		fails=CASE WHEN pin_hash=crypt($2,pin_hash) THEN 0 WHEN locked_until IS NOT NULL THEN 1 ELSE fails+1 END,
-		locked_until=CASE WHEN pin_hash<>crypt($2,pin_hash) AND locked_until IS NULL AND fails>=4 THEN now()+interval '15 minutes' END
-		WHERE id=$1 AND type='staff' AND active AND pin_hash IS NOT NULL AND (locked_until IS NULL OR locked_until<now())
-		RETURNING pin_hash=crypt($2,pin_hash)`, q.Staff, q.Pin).Scan(&good)
+	if err == nil {
+		err = db.QueryRowContext(r.Context(), `UPDATE parties SET
+			fails=CASE WHEN pin_hash=crypt($2,pin_hash) THEN 0 WHEN locked_until IS NOT NULL THEN 1 ELSE fails+1 END,
+			locked_until=CASE WHEN pin_hash<>crypt($2,pin_hash) AND locked_until IS NULL AND fails>=4 THEN now()+interval '15 minutes' END
+			WHERE id=$1 AND type='staff' AND active AND pin_hash IS NOT NULL AND (locked_until IS NULL OR locked_until<now())
+			RETURNING pin_hash=crypt($2,pin_hash)`, id, q.Pin).Scan(&good)
+	}
 	if err != nil && err != sql.ErrNoRows {
 		app.Internal(w, err)
 		return
 	}
 	if !good {
-		msg := app.LockMessage(r.Context(), db, "parties", "id", q.Staff)
+		msg := app.LockMessage(r.Context(), db, "parties", "id", id)
 		if msg == "" {
-			msg = "wrong ID or PIN"
+			msg = "wrong station code, staff ID or PIN"
 		}
 		app.Fail(w, 401, msg)
 		return
@@ -53,7 +67,7 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := hex.EncodeToString(b)
-	if _, err = db.ExecContext(r.Context(), `INSERT INTO sessions VALUES($1,$2,now()+interval '12 hours')`, app.Hash(token), q.Staff); err != nil {
+	if _, err = db.ExecContext(r.Context(), `INSERT INTO sessions VALUES($1,$2,now()+interval '12 hours')`, app.Hash(token), id); err != nil {
 		app.Internal(w, err)
 		return
 	}

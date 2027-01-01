@@ -11,11 +11,13 @@ import (
 )
 
 const opsSQL = `SELECT json_build_object(
- 'sales',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.created_at,s.actor,s.total,s.refunded,s.discount,(SELECT json_agg(json_build_object('item',l.item_id,'name',i.name,'left',l.qty-l.returned)) FROM sale_lines l JOIN items i ON i.id=l.item_id WHERE l.sale_id=s.id) lines FROM sales s WHERE s.unit_id=$1 ORDER BY s.created_at DESC LIMIT 50) x),
+ 'sales',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.created_at,s.actor,s.total,s.refunded,s.discount,s.account,s.customer_id IS NOT NULL udhaar,(SELECT json_agg(json_build_object('item',l.item_id,'name',i.name,'left',l.qty-l.returned)) FROM sale_lines l JOIN items i ON i.id=l.item_id WHERE l.sale_id=s.id) lines FROM sales s WHERE s.unit_id=$1 ORDER BY s.created_at DESC LIMIT 50) x),
  'dips',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT d.created_at,i.name item,d.measured,d.book,d.actor FROM dips d JOIN items i ON i.id=d.item_id WHERE d.unit_id=$1 ORDER BY d.id DESC LIMIT 60) x),
  'resets',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT r.created_at,n.name,r.old_reading,r.new_reading,r.reason,r.actor FROM meter_resets r JOIN nozzles n ON n.id=r.nozzle_id WHERE r.unit_id=$1 ORDER BY r.id DESC LIMIT 60) x),
  'attendance',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.name,count(*) FILTER(WHERE a.status='present') present,count(*) FILTER(WHERE a.status='late') late,count(*) FILTER(WHERE a.status='absent') absent,count(*) FILTER(WHERE a.status='half_day') half,count(*) FILTER(WHERE a.status='leave') leave
-   FROM attendance a JOIN parties p ON p.id=a.staff_id WHERE a.unit_id=$1 AND date_trunc('month',a.day)=date_trunc('month',(now() AT TIME ZONE 'Asia/Karachi')::date) GROUP BY p.id ORDER BY p.name) x))`
+   FROM attendance a JOIN parties p ON p.id=a.staff_id WHERE a.unit_id=$1 AND date_trunc('month',a.day)=date_trunc('month',(now() AT TIME ZONE 'Asia/Karachi')::date) GROUP BY p.id ORDER BY p.name) x),
+ 'attendance_days',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT a.staff_id,p.name,a.day,a.status FROM attendance a JOIN parties p ON p.id=a.staff_id
+   WHERE a.unit_id=$1 AND a.day>=(now() AT TIME ZONE 'Asia/Karachi')::date-13 ORDER BY a.day DESC,p.name) x))`
 
 // Ops handles tank dips, meter resets, tank capacity and attendance.
 func Ops(w http.ResponseWriter, r *http.Request) {
