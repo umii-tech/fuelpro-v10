@@ -136,3 +136,18 @@ Urdu: there is no Urdu option. The one Urdu message was replaced with English.
 | Subscription admin (unlock, extend, suspend, decide) | platform owner only | no | no |
 
 A manager's scope is the one business (Fuel, CNG or Lube) their staff profile belongs to; a salesman's scope is their own shifts and sales in that business.
+
+## v34: bank and digital account select
+1. Back up. Run `db/014_accounts.sql` BEFORE deploying (safe to repeat), then deploy. Footer must show v34.
+2. Owner: Accounts > Add a bank or digital account, in each business. Without one, a shift with a bank or digital amount cannot be saved.
+3. To move old general balances into a named account, use Transfer between accounts.
+Not covered yet: POS sales, salary, loans and purchase charges still use the general account.
+
+## v35: notifications
+No database change after 014. Deploy; footer must show v35. Bell checks every 30 seconds while the app is open (it is not a phone push notification). Read marks and sound setting are kept per device.
+
+## Upgrade to v36
+Back up, run `db/015_contacts.sql` FIRST, then deploy. The new code reads the email column and fails without it.
+
+## v38
+No new migration. For world oil prices, get a free key at eia.gov/opendata and add `EIA_API_KEY` in Vercel environment variables, then redeploy.

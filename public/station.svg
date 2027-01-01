@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" font-family="sans-serif" font-weight="700">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#081a30"/><stop offset="1" stop-color="#1d4a63"/></linearGradient><linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c2" stop-opacity=".5"/><stop offset="1" stop-color="#fff2c2" stop-opacity="0"/></linearGradient></defs>
+<path fill="url(#s)" d="M0 0h640v360H0z"/><path fill="#16222e" d="M0 288h640v72H0z"/><path stroke="#ffb020" stroke-width="4" stroke-dasharray="34 26" d="M0 332h640"/>
+<path fill="#dfe7ec" d="M132 128h18v162h-18zM450 128h18v162h-18z"/>
+<path fill="url(#l)" d="M96 128h410l50 160H46z"/>
+<path fill="#f4f7f9" d="M60 66h482v46H60z"/><path fill="#10b981" d="M60 112h482v16H60z"/><text x="301" y="98" font-size="28" text-anchor="middle" fill="#0b1f33">FUEL STATION</text>
+<g id="p"><rect x="205" y="188" width="54" height="100" rx="8" fill="#e8eef2"/><rect x="214" y="198" width="36" height="24" rx="3" fill="#0b1f33"/><rect x="205" y="238" width="54" height="14" fill="#10b981"/><path fill="none" stroke="#0b1f33" stroke-width="5" d="M259 210c26 2 8 62 27 52v-26"/><path fill="#8fa3b0" d="M196 288h72v9h-72z"/></g>
+<use href="#p" x="140"/>
+<path fill="#f97362" d="M470 272v-18l26-6 22-28h56l24 28 22 6v18z"/><path fill="#bfe3f2" d="M512 246l14-19h19v19zM552 227h18l16 19h-34z"/><g fill="#0b1219" stroke="#8fa3b0" stroke-width="5"><circle cx="507" cy="273" r="15"/><circle cx="590" cy="273" r="15"/></g>
+<path fill="#8fa3b0" d="M43 200h8v90h-8z"/><rect x="12" y="148" width="72" height="66" rx="6" fill="#0b1f33" stroke="#ffb020" stroke-width="3"/><g fill="#ffb020" font-size="13" text-anchor="middle"><text x="48" y="175">PETROL</text><text x="48" y="199">DIESEL</text></g>
+</svg>

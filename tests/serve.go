@@ -23,6 +23,7 @@ func main() {
 	api("manage", handler.Manage)
 	api("shifts", handler.Shifts)
 	api("money", handler.Money)
+	api("notify", handler.Notify)
 	api("report", handler.Report)
 	api("ops", handler.Ops)
 	api("approve", handler.Approve)

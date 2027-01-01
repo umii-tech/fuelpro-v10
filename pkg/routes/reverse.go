@@ -77,7 +77,7 @@ func Reverse(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,ref) SELECT unit_id,account,-amount,'reversal',ref FROM money WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
+	_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,ref,sub_id) SELECT unit_id,account,-amount,'reversal',ref,sub_id FROM money WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
 	if err != nil {
 		app.Internal(w, err)
 		return

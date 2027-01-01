@@ -163,15 +163,15 @@ func main() {
 	// The same four actions must still work for the real platform owner: authority comes
 	// only from the server's PLATFORM_EMAILS list plus the setup key at registration.
 	fmt.Println("== P0-01 platform owner (PLATFORM_EMAILS), positive path")
-	if err := os.Setenv("PLATFORM_EMAILS", "platform@test.com"); err != nil {
+	if err := os.Setenv("PLATFORM_EMAILS", "umartechstudio@gmail.com"); err != nil {
 		panic(err)
 	}
 	if err := os.Setenv("APP_KEY", "local-test-setup-key"); err != nil {
 		panic(err)
 	}
-	c, _ = call("", "POST", "/api/account", map[string]any{"action": "register", "business": "Platform", "email": "platform@test.com", "password": "longenough10", "setup_key": "wrong-key"})
+	c, _ = call("", "POST", "/api/account", map[string]any{"action": "register", "business": "Platform", "email": "umartechstudio@gmail.com", "password": "longenough10", "setup_key": "wrong-key"})
 	check("platform email registering with a wrong setup key -> 422", c, 422)
-	pf := must("", "POST", "/api/account", map[string]any{"action": "register", "business": "Platform", "email": "platform@test.com", "password": "longenough10", "setup_key": "local-test-setup-key"})
+	pf := must("", "POST", "/api/account", map[string]any{"action": "register", "business": "Platform", "email": "umartechstudio@gmail.com", "password": "longenough10", "setup_key": "local-test-setup-key"})
 	platform := pf["token"].(string)
 	must(ten, "POST", "/api/account", map[string]any{"action": "pay", "plan": "growth", "ref": "BANK-REF-0001"})
 	_, out = call(platform, "GET", "/api/account", nil)
@@ -205,7 +205,7 @@ func main() {
 	c, _ = call(platform, "POST", "/api/account", map[string]any{"action": "decide", "id": pay, "approve": true})
 	check("platform Decide twice -> 409 already decided", c, 409)
 	scan(db, &note, `SELECT platform_note FROM orgs WHERE id=$1`, other)
-	check("platform note records who acted last", note, "platform@test.com: restored for testing")
+	check("platform note records who acted last", note, "umartechstudio@gmail.com: restored for testing")
 	// Unlock: five wrong passwords lock the owner; only the platform owner can let them in.
 	for i := 0; i < 5; i++ {
 		c, _ = call("", "POST", "/api/account", map[string]any{"action": "login", "email": "b@test.com", "password": "wrong-password"})

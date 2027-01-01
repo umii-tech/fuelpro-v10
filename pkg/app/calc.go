@@ -32,6 +32,9 @@ type Input struct {
 	Items      []Sale  `json:"items"` // counter sales (lube)
 	Float      int64   `json:"float"`
 	Digital    int64   `json:"digital"`
+	Bank       int64   `json:"bank"`
+	BankID     int64   `json:"bank_id"`
+	DigitalID  int64   `json:"digital_id"`
 	Expense    int64   `json:"expense"`
 	Counted    int64   `json:"counted"`
 	ShiftType  string  `json:"shift_type"`
@@ -48,7 +51,7 @@ func (in Input) Validate() error {
 	if len(in.ID) < 8 || in.Unit <= 0 || in.StaffID <= 0 {
 		return errors.New("staff member is required")
 	}
-	vals := []int64{in.Float, in.Digital, in.Expense, in.Counted}
+	vals := []int64{in.Float, in.Digital, in.Bank, in.Expense, in.Counted}
 	seen := map[int64]bool{}
 	for _, l := range in.Lines {
 		if seen[l.NozzleID] {
@@ -92,5 +95,5 @@ func Sum(es []Entry) (t int64) {
 }
 
 func Expected(in Input, sales int64) int64 {
-	return in.Float + sales + Sum(in.Recoveries) - Sum(in.Credits) - Sum(in.Payments) - in.Digital - in.Expense
+	return in.Float + sales + Sum(in.Recoveries) - Sum(in.Credits) - Sum(in.Payments) - in.Digital - in.Bank - in.Expense
 }

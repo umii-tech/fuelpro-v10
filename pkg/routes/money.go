@@ -14,7 +14,8 @@ var expenseHeads = map[string]bool{"tea and food": true, "electricity": true, "r
 
 const moneySQL = `SELECT json_build_object('unit_id',$1::bigint,
  'balances',(SELECT coalesce(json_object_agg(account,total),'{}') FROM (SELECT account,sum(amount) total FROM money WHERE unit_id=$1 GROUP BY account) x),
- 'entries',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT account,amount,note,created_at FROM money WHERE unit_id=$1 AND amount<>0 ORDER BY id DESC LIMIT 200) x),
+ 'accounts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT b.id,b.type,b.name,b.active,coalesce((SELECT sum(amount) FROM money WHERE sub_id=b.id),0) balance FROM bank_accounts b WHERE b.unit_id=$1 ORDER BY b.type,b.name) x),
+ 'entries',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT account,sub_id,amount,note,created_at FROM money WHERE unit_id=$1 AND amount<>0 ORDER BY id DESC LIMIT 200) x),
  'aging',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.name,p.credit_limit,coalesce(sum(l.amount),0) balance,
    greatest(coalesce(sum(l.amount),0)-coalesce(sum(l.amount) FILTER(WHERE l.amount>0 AND l.created_at>now()-interval '30 days'),0),0) over30,
    greatest(coalesce(sum(l.amount),0)-coalesce(sum(l.amount) FILTER(WHERE l.amount>0 AND l.created_at>now()-interval '60 days'),0),0) over60
@@ -35,6 +36,8 @@ func Money(w http.ResponseWriter, r *http.Request) {
 		From   string `json:"from"`
 		To     string `json:"to"`
 		Head   string `json:"head"`
+		FromID int64  `json:"from_id"`
+		ToID   int64  `json:"to_id"`
 		Amount int64  `json:"amount"`
 		Reason string `json:"reason"`
 	}
@@ -59,11 +62,11 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	}
 	// Opening balances may be negative (advance held); everything else must be positive.
 	opening := q.Action == "open_party" || q.Action == "open_account"
-	if len(q.ID) < 8 || q.Amount > 1_000_000_000_000 || q.Amount < -1_000_000_000_000 || (!opening && q.Action != "limit" && q.Amount <= 0) || (q.Action == "limit" && q.Amount < 0) {
+	if len(q.ID) < 8 || q.Amount > 1_000_000_000_000 || q.Amount < -1_000_000_000_000 || (!opening && q.Action != "limit" && q.Action != "add_account" && q.Action != "hide_account" && q.Amount <= 0) || (q.Action == "limit" && q.Amount < 0) {
 		app.Fail(w, 422, "check the amount")
 		return
 	}
-	if (opening || q.Action == "limit") && !who.Owner {
+	if (opening || q.Action == "limit" || q.Action == "add_account" || q.Action == "hide_account") && !who.Owner {
 		app.Fail(w, 403, "owner only")
 		return
 	}
@@ -107,8 +110,16 @@ func Money(w http.ResponseWriter, r *http.Request) {
 		good = n > 0
 	}
 	run(`SELECT 1 FROM units WHERE id=$1 FOR UPDATE`, q.Unit)
-	covered := func(account string) {
-		run(`SELECT 1 WHERE (SELECT coalesce(sum(amount),0) FROM money WHERE unit_id=$1 AND account=$2)>=0`, q.Unit, account)
+	// A named account must belong to this business, match its kind and be in use.
+	own := func(account string, id int64) {
+		if id != 0 {
+			run(`SELECT 1 FROM bank_accounts WHERE id=$1 AND unit_id=$2 AND type=$3 AND active`, id, q.Unit, account)
+		}
+	}
+	own(q.From, q.FromID)
+	own(q.To, q.ToID)
+	covered := func(account string, id int64) {
+		run(`SELECT 1 WHERE (SELECT coalesce(sum(amount),0) FROM money WHERE unit_id=$1 AND account=$2 AND sub_id IS NOT DISTINCT FROM NULLIF($3::int,0))>=0`, q.Unit, account, id)
 	}
 	if q.Action == "transfer" && len(q.Reason) < 3 {
 		good = false
@@ -118,21 +129,29 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	case "open_party": // once per party
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,$3,'opening balance' FROM parties p WHERE unit_id=$1 AND id=$2 AND type<>'staff' AND NOT EXISTS(SELECT 1 FROM ledger WHERE party_id=p.id AND note='opening balance')`, q.Unit, q.Party, q.Amount)
 	case "open_account":
-		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,$2,$3,'opening balance' WHERE NOT EXISTS(SELECT 1 FROM money WHERE unit_id=$1 AND account=$2 AND note='opening balance')`, q.Unit, q.To, q.Amount)
+		run(`INSERT INTO money(unit_id,account,amount,note,sub_id) SELECT $1,$2::text,$3,'opening balance',NULLIF($4::int,0) WHERE NOT EXISTS(SELECT 1 FROM money WHERE unit_id=$1 AND account=$2::text AND sub_id IS NOT DISTINCT FROM NULLIF($4::int,0) AND note='opening balance')`, q.Unit, q.To, q.Amount, q.ToID)
 	case "transfer":
-		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,a,v,CASE WHEN v<0 THEN 'transfer to '||$3||': '||$5 ELSE 'transfer from '||$2||': '||$5 END FROM (VALUES($2::text,-$4::bigint),($3::text,$4::bigint)) t(a,v) WHERE $2::text<>$3::text`, q.Unit, q.From, q.To, q.Amount, strings.TrimSpace(q.Reason))
-		covered(q.From)
+		run(`INSERT INTO money(unit_id,account,amount,note,sub_id) SELECT $1,a,v,CASE WHEN v<0 THEN 'transfer to '||$3::text||': '||$5::text ELSE 'transfer from '||$2::text||': '||$5::text END,NULLIF(i,0)
+			FROM (VALUES($2::text,-$4::bigint,$6::int),($3::text,$4::bigint,$7::int)) t(a,v,i) WHERE ($2::text,$6::int)<>($3::text,$7::int)`, q.Unit, q.From, q.To, q.Amount, strings.TrimSpace(q.Reason), q.FromID, q.ToID)
+		covered(q.From, q.FromID)
+	case "add_account":
+		if name := strings.TrimSpace(q.Reason); len(name) < 2 || len(name) > 40 {
+			good = false
+		}
+		run(`INSERT INTO bank_accounts(unit_id,type,name) VALUES($1,$2,$3)`, q.Unit, q.To, strings.TrimSpace(q.Reason))
+	case "hide_account": // only an empty account can be closed; its history stays
+		run(`UPDATE bank_accounts SET active=false WHERE id=$2 AND unit_id=$1 AND (SELECT coalesce(sum(amount),0) FROM money WHERE sub_id=$2)=0`, q.Unit, q.FromID)
 	case "pay": // supplier
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,-$3::bigint,'payment' FROM parties WHERE unit_id=$1 AND id=$2 AND type='supplier'`, q.Unit, q.Party, q.Amount)
-		run(`INSERT INTO money(unit_id,account,amount,note) VALUES($1,$2,-$3::bigint,'supplier payment')`, q.Unit, q.From, q.Amount)
-		covered(q.From)
+		run(`INSERT INTO money(unit_id,account,amount,note,sub_id) VALUES($1,$2,-$3::bigint,'supplier payment',NULLIF($4::int,0))`, q.Unit, q.From, q.Amount, q.FromID)
+		covered(q.From, q.FromID)
 	case "receive": // customer
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,-$3::bigint,'recovery' FROM parties WHERE unit_id=$1 AND id=$2 AND type='customer'`, q.Unit, q.Party, q.Amount)
-		run(`INSERT INTO money(unit_id,account,amount,note) VALUES($1,$2,$3,'customer recovery')`, q.Unit, q.To, q.Amount)
+		run(`INSERT INTO money(unit_id,account,amount,note,sub_id) VALUES($1,$2,$3,'customer recovery',NULLIF($4::int,0))`, q.Unit, q.To, q.Amount, q.ToID)
 	case "expense": // office expense paid from an account, outside any shift
 		run(`INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,$2,$3,$4)`, q.Unit, q.Head+": "+strings.TrimSpace(q.Reason), q.Amount, q.ID)
-		run(`INSERT INTO money(unit_id,account,amount,note,ref) VALUES($1,$2,-$3::bigint,'office expense',$4)`, q.Unit, q.From, q.Amount, q.ID)
-		covered(q.From)
+		run(`INSERT INTO money(unit_id,account,amount,note,ref,sub_id) VALUES($1,$2,-$3::bigint,'office expense',$4,NULLIF($5::int,0))`, q.Unit, q.From, q.Amount, q.ID, q.FromID)
+		covered(q.From, q.FromID)
 	case "limit":
 		run(`UPDATE parties SET credit_limit=$3 WHERE unit_id=$1 AND id=$2 AND type='customer'`, q.Unit, q.Party, q.Amount)
 	default:

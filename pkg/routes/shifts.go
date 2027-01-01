@@ -37,6 +37,14 @@ func Shifts(w http.ResponseWriter, r *http.Request) {
 		app.Fail(w, 422, "describe the expense")
 		return
 	}
+	if in.Bank > 0 && in.BankID <= 0 {
+		app.Fail(w, 422, "choose which bank account received the bank amount")
+		return
+	}
+	if in.Digital > 0 && in.DigitalID <= 0 {
+		app.Fail(w, 422, "choose which digital account received the digital amount")
+		return
+	}
 	old, err := app.Backdated(in.Date, time.Now())
 	if err != nil {
 		app.Fail(w, 422, err.Error())

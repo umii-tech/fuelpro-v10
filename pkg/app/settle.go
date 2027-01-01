@@ -89,7 +89,17 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 		run("save failed", `INSERT INTO expenses(unit_id,category,amount,ref) VALUES($1,'cash short/excess',$2,$3)`, in.Unit, expected-in.Counted, in.ID)
 	}
 	// Safe receives the counted cash less the float it lent; digital receipts sit in their own account.
-	run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref) VALUES($1,'cash',$2,'shift cash',$4),($1,'digital',$3,'shift digital',$4)`, in.Unit, in.Counted-in.Float, in.Digital, in.ID)
+	run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref) VALUES($1,'cash',$2,'shift cash',$3)`, in.Unit, in.Counted-in.Float, in.ID)
+	// Each receipt goes to the chosen account, which must be this business's own and of the same kind.
+	for _, m := range []struct {
+		kind       string
+		amount, id int64
+	}{{"digital", in.Digital, in.DigitalID}, {"bank", in.Bank, in.BankID}} {
+		if m.amount > 0 {
+			run("the chosen account is not a "+m.kind+" account of this business", `INSERT INTO money(unit_id,account,amount,note,ref,sub_id) SELECT $1,$2::text,$3,'shift '||$2::text,$4,NULLIF($5::int,0)
+				WHERE $5::int=0 OR EXISTS(SELECT 1 FROM bank_accounts WHERE id=$5::int AND unit_id=$1 AND type=$2::text)`, in.Unit, m.kind, m.amount, in.ID, m.id)
+		}
+	}
 	shiftType := in.ShiftType
 	if shiftType == "" {
 		shiftType = "morning"

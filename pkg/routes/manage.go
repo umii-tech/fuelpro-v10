@@ -19,6 +19,7 @@ var pinRule = regexp.MustCompile(`^[0-9]{4,6}$`)
 
 type req struct {
 	Action  string `json:"action"`
+	Email   string `json:"email"`
 	Unit    int64  `json:"unit"`
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -69,6 +70,11 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Name = strings.TrimSpace(q.Name)
+	q.Email = strings.ToLower(strings.TrimSpace(q.Email))
+	if q.Action == "email" && q.Email != "" && (len(q.Email) > 254 || !strings.Contains(q.Email, "@") || strings.ContainsAny(q.Email, " ,;<>\"\r\n")) {
+		app.Fail(w, 422, "enter one valid email address")
+		return
+	}
 	q.Code = strings.ToUpper(strings.TrimSpace(q.Code))
 	switch {
 	case q.Action == "station" || q.Action == "rename":
@@ -179,6 +185,8 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		}
 	case "editparty":
 		query, args = `UPDATE parties SET name=$3,phone=$4 WHERE unit_id=$1 AND id=$2 AND type IN('customer','supplier')`, []any{q.Unit, q.Party, q.Name, q.Phone}
+	case "email":
+		query, args = `UPDATE parties SET email=$3 WHERE unit_id=$1 AND id=$2`, []any{q.Unit, q.Party, q.Email}
 	case "mypin":
 		query, args = `UPDATE parties SET pin_hash=crypt($2,gen_salt('bf')) WHERE id=$1`, []any{who.Staff, q.Pin}
 	case "pay":

@@ -21,10 +21,11 @@ const show = (t, bad, retry) => {
   if (bad) box.append(el('button', {className: 'btn-line ml-2', textContent: 'Dismiss', onclick: () => box.replaceChildren()}));
   else timer = setTimeout(() => box.replaceChildren(), 4000);
 };
-function ask(title, lines, {label = 'Confirm', tone = 'btn', reason = false, field = 'Reason'} = {}) {
+function ask(title, lines, {label = 'Confirm', tone = 'btn', reason = false, field = 'Reason', rows = []} = {}) {
   return new Promise(done => {
     const why = el('input', {className: 'field', required: reason, minLength: 3});
     const f = el('form', {method: 'dialog', className: 'space-y-3'}, el('h3', {className: 'text-lg font-bold', textContent: title}), ...lines.map(t => el('p', {textContent: t})),
+      ...(rows.length ? [el('table', {className: 'calc'}, el('tbody', {}, ...rows.map(([k, v, kind]) => el('tr', {className: kind || ''}, el('th', {textContent: k, scope: 'row'}), el('td', {textContent: v})))))] : []),
       ...(reason ? [el('label', {className: 'block'}, field + ' *', why)] : []),
       el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {type: 'button', className: 'btn-line', textContent: 'Cancel', onclick: () => d.close()}), el('button', {className: tone, textContent: label, value: 'yes'})));
     const d = el('dialog', {className: 'modal'}, f);
@@ -38,19 +39,60 @@ const standing = (p, type) => !p ? 'Settled' : p > 0 ? (type === 'customer' ? 'U
 // 11. Plan prices live in one place only.
 const PLANS = [['basic', 'Basic', 1999, 1], ['growth', 'Growth', 4499, 3], ['pro', 'Pro', 7499, 5]];
 // 20. Every screen has a URL, so the phone's Back button and the in-app Back arrow work.
-const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', Settings: 'settings', 'My record': 'record'};
+const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Contacts: 'contacts', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', Settings: 'settings', 'My record': 'record'};
 const fromHash = () => Object.keys(ROUTES).find(k => ROUTES[k] === location.hash.slice(1)) || null;
 const pill = t => el('span', {className: 'pill pill-' + t, textContent: t});
 const litres = i => (i.lines || []).reduce((t, l) => t + l.closing - l.opening - l.test, 0);
 const value = (q, price) => Math.round(q * price / 1000);
+const accountsOf = type => (data.accounts || []).filter(a => a.type === type);
+const accountName = id => (data.accounts || []).find(a => a.id === id)?.name || '';
+// The cash calculation shown before a shift is saved or decided. Same terms as totals().
+function hisab(i) {
+  const t = totals(i), sum = a => (a || []).reduce((s, e) => s + (e.party_id ? e.amount : 0), 0);
+  const via = (label, id) => accountName(id) ? `${label} (${accountName(id)})` : label;
+  return [['Sale', rs(t.sale)], ['+ Opening cash', rs(i.float || 0)], ['+ Recovery', rs(sum(i.recoveries))], ['− Udhaar', rs(sum(i.credits))],
+    ['− Digital', rs(i.digital || 0)], [via('− Bank', i.bank_id), rs(i.bank || 0)], ['− Expenses', rs(i.expense || 0)], ['− Supplier payments', rs(sum(i.payments))],
+    ['Expected cash', rs(t.expected), 'total'], ['Counted cash', rs(i.counted || 0)],
+    [t.variance === 0 ? 'Balanced' : t.variance < 0 ? 'Short' : 'Excess', rs(Math.abs(t.variance)), t.variance < 0 ? 'total short' : 'total over']]
+    .map(row => row[0] === '− Digital' ? [via('− Digital', i.digital_id), row[1]] : row);
+}
 function totals(i) {
   const add = a => (a || []).reduce((t, e) => t + (e.party_id ? e.amount : 0), 0); // no customer or supplier chosen: not counted
   const sale = (i.lines || []).reduce((t, l) => t + value(l.closing - l.opening - l.test, l.price), 0) + (i.items || []).reduce((t, x) => t + value(x.qty, x.price), 0);
-  const expected = i.float + sale + add(i.recoveries) - add(i.credits) - add(i.payments) - i.digital - i.expense;
+  const expected = i.float + sale + add(i.recoveries) - add(i.credits) - add(i.payments) - i.digital - (i.bank || 0) - i.expense;
   return {sale, expected, variance: i.counted - expected};
 }
 
+// A progress bar for anything the person is waiting on, with the reason after 3 seconds.
+let waitingCalls = 0, slowTimer;
+function busy(step) {
+  waitingCalls += step;
+  let bar = $('#bar');
+  if (waitingCalls > 0 && !bar) {
+    bar = el('div', {id: 'bar', role: 'progressbar', ariaLabel: 'Loading'}, el('i'), el('span'));
+    document.body.append(bar);
+    slowTimer = setTimeout(() => { bar.querySelector('span').textContent = navigator.onLine ? 'Still loading: the server or network is slow' : 'No internet connection'; }, 3000);
+  } else if (waitingCalls <= 0) { clearTimeout(slowTimer); bar?.remove(); }
+}
 async function api(path, body) {
+  const quiet = path.startsWith('notify') || path === 'oil';
+  if (!quiet) busy(1);
+  try { return await request(path, body); } finally { if (!quiet) busy(-1); }
+}
+let oil, urdu = false;
+function oilCard() {
+  const box = el('div', {className: 'card space-y-2'});
+  const draw = () => box.replaceChildren(el('h3', {textContent: urdu ? 'عالمی تیل کی قیمت' : 'World oil prices'}),
+    ...oil.map(o => { const d = o.price - o.prev, up = d > 0; return el('p', {dir: urdu ? 'rtl' : 'ltr', textContent: urdu
+      ? `${o.name}: $${o.price.toFixed(2)} فی بیرل، ${d === 0 ? 'کوئی تبدیلی نہیں' : `$${Math.abs(d).toFixed(2)} ${up ? 'اضافہ' : 'کمی'}`} (${dmy(o.date)})`
+      : `${o.name}: $${o.price.toFixed(2)} per barrel, ${d === 0 ? 'unchanged' : `${up ? 'up' : 'down'} $${Math.abs(d).toFixed(2)}`} (${dmy(o.date)})`}); }),
+    el('small', {textContent: urdu ? 'ذریعہ: US EIA۔ تاخیر سے آتی ہے؛ یہ پاکستان کے ریٹ کی تصدیق یا پیشگوئی نہیں۔' : 'Source: US EIA, published with a delay. Not a forecast or confirmation of Pakistan rates.'}),
+    el('button', {type: 'button', className: 'btn-line', textContent: urdu ? 'English' : 'اردو', onclick: () => { urdu = !urdu; draw(); }}));
+  if (oil) draw();
+  else api('oil').then(rows => { oil = rows; draw(); }).catch(e => box.replaceChildren(el('p', {textContent: 'World oil prices: ' + e.message})));
+  return box;
+}
+async function request(path, body) {
   const send = () => fetch('/api/' + path, {signal: AbortSignal.timeout(15000), method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || ''}, body: body && JSON.stringify(body)});
   let r;
   try { r = await send(); } catch (e) { throw Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'request timed out, check your signal' : 'could not reach the server, check your signal'); }
@@ -169,8 +211,10 @@ const REPORTS = {
 };
 const more = (label, content) => el('details', {}, el('summary', {className: 'btn-line inline-block cursor-pointer', textContent: label}), content);
 const theme = () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} };
-const ICONS = {Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01', Empty: 'M3 5h18v14H3zM3 5l3-3h12l3 3M8 10h8', Subscription: 'M12 3l3 6 6 1-4 4 1 7-6-3-6 3 1-7-4-4 6-1z', Stock: 'M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z', Purchases: 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', History: 'M12 8v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z', Reports: 'M5 20V10M12 20V4M19 20v-7', Operations: 'M14 6a4 4 0 005 5l-9 9-4-4 9-9z', POS: 'M4 5h16v14H4zM4 10h16', Suppliers: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19h.01M17 19h.01', Staff: 'M9 5a3 3 0 100 6 3 3 0 000-6zM3 20c0-6 12-6 12 0M17 6a3 3 0 010 5M18 15c2 1 3 2 3 5'};
-const GROUPS = [['Daily work', ['Owner dashboard', 'Dashboard', 'Shift Wizard', 'POS', 'Approvals', 'My record']], ['Money and stock', ['Accounts', 'Stock', 'Purchases']], ['People', ['Customers', 'Suppliers', 'Staff']], ['Records and setup', ['History', 'Reports', 'Operations', 'Subscription', 'Settings']]];
+const ICONS = {Contacts: 'M4 4h16v16H4zM4 6l8 7 8-7', Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01', Empty: 'M3 5h18v14H3zM3 5l3-3h12l3 3M8 10h8', Subscription: 'M12 3l3 6 6 1-4 4 1 7-6-3-6 3 1-7-4-4 6-1z', Stock: 'M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z', Purchases: 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', History: 'M12 8v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z', Reports: 'M5 20V10M12 20V4M19 20v-7', Operations: 'M14 6a4 4 0 005 5l-9 9-4-4 9-9z', POS: 'M4 5h16v14H4zM4 10h16', Suppliers: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19h.01M17 19h.01', Staff: 'M9 5a3 3 0 100 6 3 3 0 000-6zM3 20c0-6 12-6 12 0M17 6a3 3 0 010 5M18 15c2 1 3 2 3 5'};
+const GROUPS = [['Daily work', ['Owner dashboard', 'Dashboard', 'Shift Wizard', 'POS', 'Approvals', 'My record']], ['Money and stock', ['Accounts', 'Stock', 'Purchases']], ['People', ['Customers', 'Suppliers', 'Staff', 'Contacts']], ['Records and setup', ['History', 'Reports', 'Operations', 'Subscription', 'Settings']]];
+ICONS['Licence Manager'] = 'M12 3l8 4v5c0 5-3 8-8 9-5-1-8-4-8-9V7z';
+GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
@@ -251,7 +295,7 @@ const pages = {
   'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales')), perStation('sales')], ['Variance today', rs(sum(data, 'variance')), perStation('variance')], ['Customers owe', rs(sum(data, 'receivable')), perStation('receivable')], [sum(data, 'payable') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable'))), perStation('payable')]]),
     table('Stations today', ['Business', 'Sales', 'Variance', 'Pending', 'Udhaar', 'Payable'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u.sales), rs(u.variance), String(u.flagged), rs(u.receivable), u.payable < 0 ? `Advance ${rs(-u.payable)}` : rs(u.payable)])),
     more('+ New station', form('Add station', [input('name', 'Station name (one site, however many fuel, CNG or lube businesses it has)', 'text')], async v => { await manage({action: 'station', name: v.name}); }, 'Add station'))],
-  Dashboard: () => [hero(), chart(),
+  Dashboard: () => [hero(), oilCard(), chart(),
     ...(data.items.some(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder) ? [list('Low stock', data.items.filter(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder).map(i => `${i.name}: ${qty(i.stock)} ${KINDS[unit.kind][1]} left, reorder at ${qty(i.reorder)}`))] : []),
     stats([['Sales, last 100 shifts', rs(sum(data.shifts.filter(s => !s.reversed), 'sales')), () => [['Date', 'Salesman', 'Sales'], data.shifts.filter(s => !s.reversed).map(s => [when(s.created_at), s.staff, rs(s.sales)])]], ['Customers owe', rs(sum(of('customer'), 'balance')), balances('customer')], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance'))), balances('supplier')], ['Staff', String(of('staff').length), () => [['Name'], of('staff').map(p => [p.name])]],
       ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today), () => [['Time', 'By', 'Net'], (ops.sales || []).filter(s => pkDay(s.created_at) === day()).map(s => [when(s.created_at), byName(s.actor), rs(s.total - s.refunded)])]]] : [])]),
@@ -273,16 +317,18 @@ const pages = {
     const head = t => el('h3', {className: 'font-bold pt-2', textContent: t});
     const sticky = el('div', {className: 'sticky-sum', role: 'status'});
     const press = salesman ? 'Send for approval' : 'Save and post';
+    let live; // the figures behind the live preview, reused by the review popup
     const shift = form('Shift entry', [head('1. Meters'), select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads, head('2. Cash'),
-      input('float', 'Opening cash', 'number', false), input('digital', 'Digital and card', 'number', false), input('expense', 'Cash expenses (Rs.)', 'number', false), input('note', 'Expense description, required with an expense', 'text', false), select('head', 'Expense category', ['tea and food', 'electricity', 'repair', 'transport', 'cleaning', 'other'].map(x => ({id: x, name: x})), '', false),
+      input('float', 'Opening cash', 'number', false), input('bank', 'Bank amount (Rs.)', 'number', false), select('bank_id', 'Which bank account', accountsOf('bank'), '', false),
+      input('digital', 'Digital and card (Rs.)', 'number', false), select('digital_id', 'Which digital account (JazzCash, Easypaisa, app)', accountsOf('digital'), '', false), input('expense', 'Cash expenses (Rs.)', 'number', false), input('note', 'Expense description, required with an expense', 'text', false), select('head', 'Expense category', ['tea and food', 'electricity', 'repair', 'transport', 'cleaning', 'other'].map(x => ({id: x, name: x})), '', false),
       head('3. Udhaar and recovery'), rows('u', 'Udhaar customer', 'customer'), rows('r', 'Recovery customer', 'customer'), rows('s', 'Supplier payment', 'supplier'), head('4. Count and review'), input('counted', 'Counted cash (Rs.)'),
       select('shift_type', 'Shift', ['morning', 'evening', 'night'].map(x => ({id: x, name: x})), 'morning'), input('date', 'Shift date', 'date', true, day()), input('reason', 'Reason, only for an old date', 'text', false)], async (v, f) => {
       const sold = lube ? 0 : data.nozzles.reduce((t, z) => t + n(v['c' + z.id], 1000) - z.reading - n(v['t' + z.id], 1000), 0);
-      if (!await ask('Review shift', [`${dmy(v.date)}, ${nice(v.shift_type)} shift`, `Sold: ${qty(sold)} ${u}`, document.querySelector('.sticky-sum').textContent, `Counted ${rs(n(v.counted, 100))}`], {label: press})) throw Error('Not submitted. Check the entries.');
+      if (!await ask('Review shift', [`${dmy(v.date)}, ${nice(v.shift_type)} shift`, `Sold: ${qty(sold)} ${u}`], {label: press, rows: (shift.oninput(), hisab(live))})) throw Error('Not submitted. Check the entries.');
       const r = await api('shifts', {note: v.note, head: v.head, id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
         lines: lube ? [] : data.nozzles.map(z => ({nozzle_id: z.id, opening: z.reading, closing: n(v['c' + z.id], 1000), test: n(v['t' + z.id], 1000)})),
         items: [],
-        float: n(v.float, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
+        float: n(v.float, 100), bank: n(v.bank, 100), bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
         credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')});
       saleId = crypto.randomUUID();
       return r.pending ? 'Sent to the manager for approval' : `Settled. Sales ${rs(r.sales)}, variance ${rs(r.variance)}`;
@@ -291,11 +337,13 @@ const pages = {
     shift.oninput = () => {
       const v = Object.fromEntries(new FormData(shift));
       const i = {lines: lube ? [] : data.nozzles.map(z => ({opening: z.reading, closing: v['c' + z.id] ? n(v['c' + z.id], 1000) : z.reading, test: n(v['t' + z.id], 1000), price: z.price})),
-        float: n(v.float, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100), credits: entries(shift, 'u'), recoveries: entries(shift, 'r'), payments: entries(shift, 's')};
+        float: n(v.float, 100), bank: n(v.bank, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100), credits: entries(shift, 'u'), recoveries: entries(shift, 'r'), payments: entries(shift, 's')};
       // 1. A closing below the opening, or a test above what was sold, can never be saved.
       const bad = lube ? [] : data.nozzles.flatMap(z => { const c = n(v['c' + z.id], 1000), t = n(v['t' + z.id], 1000); return c < z.reading ? [`${z.name}: closing ${qty(c)} ${u} is below the opening ${qty(z.reading)} ${u}`] : t > c - z.reading ? [`${z.name}: test ${qty(t)} ${u} is more than the ${qty(c - z.reading)} ${u} sold`] : []; });
+      for (const [k, label] of [['bank', 'bank'], ['digital', 'digital']]) if (n(v[k], 100) > 0 && !v[k + '_id']) bad.push(accountsOf(k).length ? `Choose which ${label} account received the money` : `Ask the owner to add a ${label} account under Accounts first`);
       // Rows with an amount but no name are not counted anywhere; say so.
       const unnamed = ['u', 'r', 's'].reduce((t, k) => t + [...shift.querySelectorAll('.' + k)].filter(row => n(row.querySelector('input').value, 100) > 0 && !Number(row.querySelector('select').value)).length, 0);
+      live = {...i, bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0)};
       const t = totals(i), tone = t.variance === 0 ? 'good' : t.variance < 0 ? 'short' : 'over';
       shift.querySelector('button.btn').disabled = !v.staff || !!bad.length; // no salesman, or a wrong reading: Save stays off, reason below
       sticky.replaceChildren(el('span', {textContent: `${qty(litres(i))} ${u} · Sale ${rs(t.sale)} · Expected ${rs(t.expected)}`}),
@@ -312,9 +360,14 @@ const pages = {
       list('Monthly plans', [...PLANS.map(([id, name, price, n]) => `${name}: ${n} station${n > 1 ? 's' : ''}, Rs. ${price.toLocaleString('en-PK')} per month`),
         'One site counts as one station even when it has Fuel, CNG and Lube businesses.', 'Pay by Easypaisa or bank, then send the transaction ID below. Enterprise: custom price, call 0316-8432329']),
       form('Payment request', [select('plan', 'Plan', PLANS.map(([id, name]) => ({id, name}))), input('ref', 'Transaction ID', 'text')], async v => { await api('account', {action: 'pay', plan: v.plan, ref: v.ref}); return 'Payment pending approval'; }, 'Send request'),
+      list('Payment requests', billing.payments.filter(p => !me.platform).map(p => el('p', {textContent: `${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`})))];
+  },
+  'Licence Manager': () => {
+    if (!me.platform) return [];
+    const decide = (id, approve) => async () => { try { await api('account', {action: 'decide', id, approve}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); } };
+    return [
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
-      ...(me.platform ? [el('p', {className: 'card', textContent: 'Signed in as PLATFORM OWNER. Normal business accounts do not see the list below.'})] : []),
       ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
         el('button', {className: 'btn', textContent: 'Unlock + send reset link', onclick: () => api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true))}),
         el('div', {className: 'grid grid-cols-2 gap-2'}, ...[['Extend 30 days', 30, 'btn'], ['Suspend', 0, 'btn-bad']].map(([label, days, tone]) => el('button', {className: tone, textContent: label, onclick: async () => {
@@ -327,8 +380,8 @@ const pages = {
     const i = s.input, name = id => data.parties.find(p => p.id === id)?.name || id;
     const t = totals(i);
     const decide = (approve, back = false) => async () => {
-      const answer = await ask(back ? 'Send this shift back?' : approve ? 'Approve this shift?' : 'Reject this shift?', [`${s.staff}, ${i.date || when(s.created_at)}`, `Litres/kg: ${qty(litres(i))}`, `Sale ${rs(t.sale)}`, `Variance ${rs(t.variance)}`],
-        {label: back ? 'Send back' : approve ? 'Approve shift' : 'Reject shift', tone: back ? 'btn-warn' : approve ? 'btn' : 'btn-bad', reason: !approve});
+      const answer = await ask(back ? 'Send this shift back?' : approve ? 'Approve this shift?' : 'Reject this shift?', [`${s.staff}, ${i.date || when(s.created_at)}`, `Litres/kg: ${qty(litres(i))}`],
+        {label: back ? 'Send back' : approve ? 'Approve shift' : 'Reject shift', tone: back ? 'btn-warn' : approve ? 'btn' : 'btn-bad', reason: !approve, rows: hisab(i)});
       if (!answer) return;
       try { await api('approve', {unit: unit.id, id: s.id, approve, back, note: approve ? '' : answer}); }
       catch (e) { show('Decision not saved: ' + e.message, true); return; }
@@ -337,15 +390,23 @@ const pages = {
     };
     return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${nice(i.shift_type) || 'Day'} shift, ${dmy(i.date)} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
       `Sale ${rs(t.sale)}, expected ${rs(t.expected)}, counted ${rs(i.counted)}, variance ${rs(t.variance)}`,
-      `Float ${rs(i.float)}, digital ${rs(i.digital)}, expense ${rs(i.expense)}`,
+      `Float ${rs(i.float)}, expense ${rs(i.expense)}`, `Bank ${rs(i.bank || 0)} ${accountName(i.bank_id)}`, `Digital ${rs(i.digital)} ${accountName(i.digital_id)}`,
       ...[['Udhaar', i.credits], ['Recovery', i.recoveries], ['Payment', i.payments]].flatMap(([k, a]) => (a || []).map(e => `${k} ${name(e.party_id)}: ${rs(e.amount)}`)),
       el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {className: 'btn', textContent: 'Approve', onclick: decide(true)}), el('button', {className: 'btn-bad', textContent: 'Reject', onclick: decide(false)}), el('button', {className: 'btn-warn col-span-2', textContent: 'Send back', onclick: decide(false, true)}))]);
   }) : [list('Pending shifts', [emptyState('No shifts are waiting for approval right now')])],
   Accounts: () => {
-    const acc = ['cash', 'bank', 'digital', 'safe'].map(a => ({id: a, name: a[0].toUpperCase() + a.slice(1)}));
+    const kinds = ['cash', 'bank', 'digital', 'safe'];
+    const title = a => a[0].toUpperCase() + a.slice(1);
+    const named = cash.accounts.filter(a => a.active);
+    // One value per choice: "bank" is the general balance, "bank:3" a named account.
+    const acc = [...kinds.map(a => ({id: a, name: a === 'bank' || a === 'digital' ? `${title(a)} (general)` : title(a)})), ...named.map(a => ({id: `${a.type}:${a.id}`, name: `${a.name} (${title(a.type)})`}))];
+    const split = v => { const [k, id] = (v || '').split(':'); return [k, Number(id || 0)]; };
+    const label = (kind, id) => id ? cash.accounts.find(a => a.id === id)?.name : kind === 'bank' || kind === 'digital' ? `${title(kind)} (general)` : title(kind);
+    const general = k => (cash.balances[k] || 0) - sum(cash.accounts.filter(a => a.type === k), 'balance');
+    const post = body => api('money', {id: opId, unit: unit.id, party: 0, from: '', to: '', head: '', reason: '', amount: 0, ...body}).then(() => { opId = crypto.randomUUID(); });
     const act = (title, action, fields) => more(title, form(title, [...fields, input('amount', 'Amount (Rs.)')].map(x => x), async v => {
-      await api('money', {id: opId, unit: unit.id, action, party: Number(v.party || 0), from: v.from || '', to: v.to || '', head: v.head || '', reason: v.reason || '', amount: n(v.amount, 100)});
-      opId = crypto.randomUUID();
+      const [from, from_id] = split(v.from), [to, to_id] = split(v.to);
+      await post({action, party: Number(v.party || 0), from, from_id, to, to_id, head: v.head || '', reason: v.reason || '', amount: n(v.amount, 100)});
     }));
     const who = t => select('party', t, of(t));
     return [stats(acc.map(a => [a.name, rs(cash.balances[a.id] || 0)])),
@@ -356,7 +417,24 @@ const pages = {
       ...(me.owner ? [act('Customer opening udhaar', 'open_party', [who('customer')]), act('Supplier opening payable', 'open_party', [who('supplier')]),
         act('Account opening balance', 'open_account', [select('to', 'Account', acc)]), act('Udhaar limit (0 = none)', 'limit', [who('customer')])] : []),
       table('Udhaar aging', ['Customer', 'Balance', '0-30 days', '31-60 days', '60+ days', 'Udhaar limit'], cash.aging.map(a => [a.name, standing(a.balance, 'customer'), rs(Math.max(a.balance - a.over30, 0)), rs(a.over30 - a.over60), rs(a.over60), a.credit_limit ? rs(a.credit_limit) : '-'])),
-      table('Account history', ['Date', 'Account', 'Entry', 'Amount', 'Balance after'], (left => cash.entries.map(e => { const after = left[e.account] || 0; left[e.account] = after - e.amount; return [when(e.created_at), e.account, e.note, rs(e.amount), rs(after)]; }))({...cash.balances}))];
+      ...(me.owner ? [more('Add a bank or digital account', form('Add account', [select('type', 'Kind', [{id: 'bank', name: 'Bank'}, {id: 'digital', name: 'Digital (JazzCash, Easypaisa, bank app)'}]), input('name', 'Account name', 'text')], v => post({action: 'add_account', to: v.type, reason: v.name}))),
+        more('Close an empty account', form('Close account', [select('sub', 'Account', named)], v => post({action: 'hide_account', from_id: Number(v.sub)})))] : []),
+      table('Balance by account', ['Account', 'Balance'], [...kinds.map(k => [label(k, 0), rs(k === 'bank' || k === 'digital' ? general(k) : cash.balances[k] || 0)]), ...cash.accounts.map(a => [`${a.name}${a.active ? '' : ' (closed)'}`, rs(a.balance)])]),
+      ...(() => {
+        const left = {}, key = e => `${e.account}:${e.sub_id || 0}`;
+        const entries = cash.entries.map(e => {
+          const k = key(e);
+          if (!(k in left)) left[k] = e.sub_id ? cash.accounts.find(a => a.id === e.sub_id).balance : e.account === 'bank' || e.account === 'digital' ? general(e.account) : cash.balances[e.account] || 0;
+          const after = left[k]; left[k] = after - e.amount;
+          return {k, cells: [when(e.created_at), label(e.account, e.sub_id), e.note, rs(e.amount), rs(after)]};
+        });
+        const box = el('div');
+        const draw = k => box.replaceChildren(table('Account history', ['Date', 'Account', 'Entry', 'Amount', 'Balance after'], entries.filter(x => !k || x.k === k).map(x => x.cells)));
+        const pick = el('select', {className: 'field', ariaLabel: 'Show one account', onchange: e => draw(e.target.value)}, el('option', {value: '', textContent: 'All accounts'}),
+          ...[...kinds.map(k => [`${k}:0`, label(k, 0)]), ...cash.accounts.map(a => [`${a.type}:${a.id}`, a.name])].map(([value, textContent]) => el('option', {value, textContent})));
+        draw('');
+        return [pick, box];
+      })()];
   },
   POS: () => {
     const box = el('div', {className: 'space-y-2'});
@@ -506,7 +584,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
       table('Stock history', ['Date', 'Product', 'Type', `Change (${KINDS[unit.kind][1]})`, `Balance (${KINDS[unit.kind][1]})`], hist.stock.map(m => [when(m.created_at), m.item, m.kind, qty(m.qty), qty(m.balance)]), 'No stock movements yet'),
       table('Expenses', ['Date', 'Head', 'Amount'], hist.expenses.map(x => [when(x.created_at), x.category, rs(x.amount)]), 'No expenses yet')];
   },
-  Customers: () => party('customer'), Suppliers: () => party('supplier'),
+  Customers: () => party('customer'), Suppliers: () => party('supplier'), Contacts: () => contacts(),
   Staff: () => {
     const p = of('staff').find(x => x.id === profile);
     if (!p) { const add = form('Add staff profile', staffFields(), async v => { const r = await saveStaff(v); return `Saved. Sign in with Station Code ${me.units.find(u => u.id === unit.id)?.code || ''} and Staff ID ${r.staff_id}`; }, 'Save staff'); salaryWarn(add);
@@ -603,6 +681,33 @@ function table(title, heads, rows, empty = 'Nothing here yet', action) {
     rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : emptyState(empty),
     ...(action ? [action] : []));
 }
+// One list of the current business's customers, suppliers and staff.
+function contacts() {
+  const box = el('div', {className: 'space-y-3'});
+  const link = (text, href) => el('a', {className: 'btn-line', textContent: text, href, target: href.startsWith('https') ? '_blank' : '', rel: 'noopener'});
+  const card = p => {
+    const digits = (p.phone || '').replace(/\D/g, ''), intl = digits.startsWith('92') ? digits : '92' + digits.replace(/^0+/, '');
+    const mail = el('input', {type: 'email', className: 'field', value: p.email || '', placeholder: 'Email', ariaLabel: `Email for ${p.name}`, maxLength: 254});
+    const save = el('button', {type: 'button', className: 'btn-line', textContent: 'Save email', onclick: async () => {
+      try { await manage({action: 'email', party: p.id, email: mail.value}); await refresh(); show('Email saved'); } catch (e) { show(e.message); }
+    }});
+    return el('div', {className: 'card space-y-2'}, el('h3', {textContent: p.name}),
+      el('p', {textContent: `${p.type[0].toUpperCase() + p.type.slice(1)} · ${p.phone || 'No phone'} · ${unit.station}`}),
+      el('div', {className: 'flex flex-wrap gap-2'}, ...(digits ? [link('Call', 'tel:' + p.phone.replace(/[^\d+]/g, '')), link('WhatsApp', 'https://wa.me/' + intl)] : []), ...(p.email ? [link('Email', 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))] : [])),
+      el('div', {className: 'flex gap-2'}, mail, save));
+  };
+  const draw = q => {
+    const hit = data.parties.filter(p => `${p.name} ${p.phone} ${p.email} ${p.type}`.toLowerCase().includes(q.trim().toLowerCase()));
+    box.replaceChildren(...(hit.length ? hit.map(card) : [el('p', {className: 'card', textContent: q ? `No match for “${q}”` : 'No contacts yet. Add customers, suppliers or staff first.'})]));
+  };
+  draw('');
+  return [el('input', {type: 'search', className: 'field', placeholder: 'Search name, phone, email or type', ariaLabel: 'Search contacts', oninput: e => draw(e.target.value)}),
+    el('button', {type: 'button', className: 'btn-line', textContent: 'Export email list (CSV)', onclick: () => {
+      const rows = data.parties.filter(p => p.email).map(p => [p.name, p.email, p.type, p.phone]);
+      if (rows.length) saveCsv('emails.csv', ['Name', 'Email', 'Type', 'Phone'], rows); else show('No emails saved yet');
+    }}), box];
+}
+
 function party(type) {
   const label = type === 'customer' ? 'Customers' : 'Suppliers';
   const p = of(type).find(x => x.id === profile);
@@ -626,12 +731,13 @@ function party(type) {
 }
 
 
-const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription'] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Settings'] : me.owner ? ['Settings'] : [])];
+const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription', ...(me.platform ? ['Licence Manager'] : [])] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Contacts', 'Settings'] : me.owner ? ['Settings'] : [])];
 function render() {
+  hideBoot();
   $('#nav').replaceChildren(...navList(go));
   bottomNav();
   $('#view').classList.toggle('enter', page !== shown); shown = page; // animate only on page change
-  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
+  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: ['Subscription', 'Licence Manager'].includes(page) ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
 }
 let visit = 0, shown;
 const cache = {};
@@ -671,7 +777,7 @@ async function refresh() {
   const asked = page; // after the fallback above, or the first load never renders
   // Fetch in parallel and assign only if this is still the current screen.
   const u = unit?.id, want = {};
-  if (page === 'Subscription') want.billing = 'account';
+  if (['Subscription', 'Licence Manager'].includes(page)) want.billing = 'account';
   else if (page === 'Owner dashboard') want.data = 'state?view=owner';
   else if (u) want.data = 'state?unit=' + u; // no station yet: Settings shows only owner tools
   if (page === 'Approvals') want.queue = 'approve?unit=' + u;
@@ -683,7 +789,7 @@ async function refresh() {
   // P0-03: data that names another business is never rendered under this one.
   for (const [k, v] of Object.entries(got)) if (v && v.unit_id != null && Number(v.unit_id) !== Number(u)) throw Error(`the server answered for another business (${k}); please retry`);
   if (mine !== visit || asked !== page) return;
-  if (page === 'Subscription') got.data = [];
+  if (['Subscription', 'Licence Manager'].includes(page)) got.data = [];
   ({data = data, billing = billing, queue = queue, report = report, ops = ops, cash = cash, hist = hist} = got);
   if (page === 'Reports') for (const t of ['customer', 'supplier']) report[t] = report.khata.filter(r => r.type === t);
   if (me.expired) show('Subscription expired: view only');
@@ -717,7 +823,47 @@ async function loadMe() {
   unit = me.units.find(u => u.id == (unit?.id || sessionStorage.getItem('u'))) || me.units[0];
   if (unit) $('#unit').value = unit.id;
 }
-async function enter() { await loadMe(); page = names().includes(fromHash()) ? fromHash() : page || 'Dashboard'; $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
+async function enter() { await loadMe(); watchNotices(); page = names().includes(fromHash()) ? fromHash() : page || 'Dashboard'; $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page); }
+// Notices: checked every 30 seconds while the app is on screen. "Read" is remembered on this device.
+let notices = [], seen, watching, audio;
+const store = {get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }};
+const readKey = () => 'read:' + (me.owner ? 'owner' : me.staff);
+const readSet = () => { try { return new Set(JSON.parse(store.get(readKey()) || '[]')); } catch { return new Set(); } };
+const markRead = keys => { store.set(readKey(), JSON.stringify([...new Set([...readSet(), ...keys])].slice(-300))); drawBell(); };
+const unread = () => notices.filter(x => !readSet().has(x.k));
+function drawBell() { const c = $('#bell .count'), total = unread().length; c.textContent = total; c.hidden = !total; $('#bell').ariaLabel = `Notifications, ${total} unread`; }
+function beep() {
+  if (!store.get('sound') || !audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  g.gain.value = 0.08; o.frequency.value = 880; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.18);
+}
+async function checkNotices() {
+  if (document.hidden || !token) return;
+  try { notices = await api('notify'); } catch { return; } // a missed check is retried in 30 seconds
+  if (seen && unread().some(x => !seen.has(x.k))) beep();
+  seen = new Set(notices.map(x => x.k));
+  drawBell();
+}
+function watchNotices() { clearInterval(watching); seen = null; checkNotices(); watching = setInterval(checkNotices, 30000); }
+document.addEventListener('visibilitychange', checkNotices);
+function openNotices() {
+  const d = el('dialog', {className: 'modal sheet space-y-2', onclose: () => d.remove()});
+  const sound = el('button', {type: 'button', className: 'btn-line', textContent: store.get('sound') ? 'Sound on' : 'Sound off', onclick: () => {
+    store.set('sound', store.get('sound') ? '' : '1'); audio = audio || new AudioContext(); audio.resume();
+    sound.textContent = store.get('sound') ? 'Sound on' : 'Sound off'; beep();
+  }});
+  const read = readSet();
+  d.append(el('h3', {className: 'text-lg font-bold', textContent: 'Notifications'}),
+    ...(notices.length ? notices.map(x => el('button', {type: 'button', className: 'notice' + (read.has(x.k) ? '' : ' new'), onclick: () => {
+      markRead([x.k]); d.close();
+      const u = me.units.find(y => y.id === x.unit); if (u) { unit = u; $('#unit').value = u.id; sessionStorage.setItem('u', u.id); }
+      if (names().includes(x.page)) go(x.page);
+    }}, el('b', {textContent: x.title}), el('span', {textContent: [x.detail, x.label].filter(Boolean).join(' · ')}), el('small', {textContent: when(x.at)}))) : [el('p', {textContent: 'No notifications right now.'})]),
+    el('div', {className: 'grid grid-cols-2 gap-2'}, sound, el('button', {type: 'button', className: 'btn-line', textContent: 'Mark all read', onclick: () => { markRead(notices.map(x => x.k)); d.close(); }})),
+    el('button', {type: 'button', className: 'btn w-full', textContent: 'Close', onclick: () => d.close()}));
+  document.body.append(d); d.showModal();
+}
+$('#bell').onclick = () => { if (store.get('sound')) { audio = audio || new AudioContext(); audio.resume(); } openNotices(); };
 $('#menu').onclick = openMenu;
 $('#back').onclick = () => history.back();
 // The phone's Back button returns to the previous screen without reloading.
@@ -750,14 +896,28 @@ if (linkToken) {
   const use = extra => api('account', {action: linkKind, token: linkToken, ...extra}).then(r => show(r.message)).catch(e => show(e.message, true));
   if (linkKind === 'verify') use({});
   if (linkKind === 'reset') {
-    $('#reset').classList.remove('hidden');
+    showAuth('reset');
     $('#reset').onsubmit = e => { e.preventDefault(); use({password: new FormData(e.target).get('password')}); };
   }
 }
 $('#staffIn').onsubmit = signIn(v => ({station: v.station.trim().toUpperCase(), staff_id: Number(v.staff), pin: v.pin}));
 if (token) enter().catch(e => {
   if (/could not reach|timed out/.test(e.message)) show('You are signed in, but the business list did not load. Check your signal.', true, () => location.reload());
-  else { sessionStorage.clear(); token = null; show('Please sign in again'); }
+  else { sessionStorage.clear(); token = null; hideBoot(); show('Please sign in again'); }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-$('#boot')?.remove();
+// The splash never lasts more than 3 seconds and never delays data that is ready.
+function hideBoot() { $('#boot')?.remove(); }
+if (!token) hideBoot();
+else setTimeout(() => { if ($('#boot')) { hideBoot(); show('Still loading. The network or server is slow.'); } }, 3000);
+
+// Sign-in screen: one form at a time, and feature cards that swipe.
+function showAuth(id) {
+  document.querySelectorAll('.auth-form').forEach(f => f.classList.toggle('hidden', f.id !== id));
+  document.querySelectorAll('.auth-tabs button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.auth === 'staffIn') === (id === 'staffIn'))));
+  try { localStorage.setItem('authTab', id === 'staffIn' ? 'staffIn' : 'ownerIn'); } catch {}
+}
+document.querySelectorAll('[data-auth]').forEach(b => (b.onclick = () => showAuth(b.dataset.auth)));
+document.querySelectorAll('[data-slide]').forEach(b => (b.onclick = () => { const t = document.querySelector('.feat-track'); t.scrollBy({left: Number(b.dataset.slide) * t.firstElementChild.offsetWidth, behavior: 'smooth'}); }));
+if (linkKind !== 'reset') { let tab; try { tab = localStorage.getItem('authTab'); } catch {} showAuth(tab || 'staffIn'); }
+if (location.hash === '#setup') { showAuth('signUp'); document.querySelector('.setup').classList.remove('hidden'); }

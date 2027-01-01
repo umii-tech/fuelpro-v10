@@ -49,8 +49,9 @@ func (u Who) Manages(unit int64) bool { return u.Can(unit) && (u.Owner || u.Role
 
 // Platform reports whether an email is on the server's platform owner list.
 func Platform(email string) bool {
-	for _, e := range strings.Split(os.Getenv("PLATFORM_EMAILS"), ",") {
-		if email != "" && strings.EqualFold(strings.TrimSpace(e), email) {
+	// Fixed in code on purpose: no environment value or request can add a licence manager.
+	for _, e := range []string{"umartechstudio@gmail.com", "umiiitstudio@gmail.com", "umiitechstudio@gmail.com", "janigulsada@gmail.com"} {
+		if strings.EqualFold(e, email) {
 			return true
 		}
 	}

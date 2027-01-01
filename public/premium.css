@@ -77,3 +77,46 @@ button.sm{min-height:34px;padding:0 12px;font-size:13px;font-weight:600}
 .light .empty svg{opacity:.35}
 @media (min-width:768px){.toast{top:16px;bottom:auto;max-width:36rem}}
 .modal form>div:last-child{margin-top:6px}
+
+#auth.hidden{display:none}
+#auth:not(.hidden){display:grid;gap:14px;max-width:1080px;margin:12px auto 0;padding:0 12px;grid-template-areas:"hero" "box" "feat";grid-template-columns:minmax(0,1fr)}
+.auth-hero{grid-area:hero;overflow:hidden;border-radius:18px;height:170px}.auth-hero img{width:100%;height:100%;object-fit:cover;display:block}
+.auth-box{grid-area:box;padding:20px;border-radius:18px;align-self:start}.auth-box h1{font-size:1.75rem;font-weight:800}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:14px 0;padding:4px;border-radius:12px;background:rgba(127,127,127,.2)}
+.auth-tabs button{padding:10px;border-radius:9px;font-weight:700}.auth-tabs button[aria-pressed=true]{background:#047857;color:#fff}
+.auth-form{display:grid;gap:10px}.auth-form.hidden,.setup.hidden{display:none}.auth-form label{display:grid;gap:4px;font-weight:600}
+.auth-link{justify-self:start;text-decoration:underline;padding:4px 0}
+.feat{grid-area:feat;min-width:0}.feat-track{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.feat-track article{flex:0 0 80%;scroll-snap-align:start;padding:16px;border-radius:14px;border-top:4px solid #ffb020}.feat-track h2{font-weight:700;margin-bottom:4px}
+.feat-nav{display:flex;justify-content:space-between;align-items:center;margin-top:8px}.feat-nav button{width:44px;height:44px;border-radius:50%;border:1px solid currentColor;font-size:1.4rem}
+@media(min-width:900px){#auth:not(.hidden){grid-template-areas:"hero box" "feat box";grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-content:start;margin-top:32px}.auth-hero{height:360px}.feat-track article{flex-basis:calc(50% - 5px)}}
+.auth-tabs button{width:100%;justify-self:stretch;text-align:center;text-decoration:none!important}
+
+.modal:not(.drawer){width:min(94vw,28rem);max-height:88vh;overflow:auto;padding:22px;border-radius:22px;border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 60px rgba(0,0,0,.45);backdrop-filter:blur(18px)}
+.modal:not(.drawer)[open]{animation:pop .2s ease-out}
+.modal:not(.drawer) h3{padding-bottom:10px;border-bottom:3px solid #ffb020}
+.modal:not(.drawer) .btn-line{background:rgba(148,163,184,.28)}
+.modal::backdrop{backdrop-filter:blur(4px)}
+@keyframes pop{from{opacity:0;transform:translateY(12px) scale(.96)}}
+@media(prefers-reduced-motion:reduce){.modal:not(.drawer)[open]{animation:none}}
+
+/* v35 notifications */
+#bell{position:relative;flex:none}
+#bell .count{position:absolute;top:-4px;right:-4px;min-width:18px;border-radius:99px;background:#dc2626;color:#fff;font:700 11px/18px sans-serif}
+#bell .count[hidden]{display:none}
+.modal.sheet{max-height:85vh;overflow-y:auto}
+.notice{display:grid;width:100%;text-align:left;gap:2px;padding:10px 12px;min-height:44px;border:1px solid rgba(148,163,184,.4);border-radius:12px;opacity:.75}
+.notice.new{opacity:1;border-left:4px solid #f59e0b}
+
+.modal{max-height:90vh;overflow-y:auto}
+.calc{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.calc th,.calc td{padding:6px 2px;border-bottom:1px solid var(--line);text-align:left;font-weight:500}
+.calc td{text-align:right;white-space:nowrap;font-weight:700}
+.calc .total>*{font-weight:800;font-size:1.05em;border-top:2px solid var(--line)}
+.calc .short>*{color:#f87171}.calc .over>*{color:#34d399}
+.light .calc .short>*{color:#b91c1c}.light .calc .over>*{color:#047857}
+
+#bar{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);z-index:60;pointer-events:none;text-align:center}
+#bar i{display:block;height:3px;background:linear-gradient(90deg,transparent,var(--o1),var(--o2),transparent) 0 0/50% 100% no-repeat;animation:slide 1s linear infinite}
+#bar span:not(:empty){display:inline-block;margin-top:6px;padding:6px 12px;border-radius:99px;background:#0a1428;color:#fff;font-size:13px}
+@keyframes slide{from{background-position:-100% 0}to{background-position:200% 0}}
