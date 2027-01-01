@@ -30,6 +30,7 @@ type req struct {
 	Amount  int64  `json:"amount"`
 	Reorder int64  `json:"reorder"`
 	Loan    int64  `json:"loan"` // installment cut from this salary payment
+	ID      string `json:"id"`   // idempotency key for money-moving actions
 	Code    string `json:"code"` // station code
 	Pin     string `json:"pin"`
 	Reason  string `json:"reason"`
@@ -79,7 +80,7 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		ok = who.Manages(q.Unit)
 	}
 	// Loans and the station code are owner matters.
-	if (q.Action == "loan" || q.Action == "stationcode") && !who.Owner {
+	if (q.Action == "loan" || q.Action == "stationcode" || q.Action == "undopay") && !who.Owner {
 		ok = false
 	}
 	// Only the owner may create or change managers. Nobody pays themselves.
@@ -103,6 +104,18 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 			app.Fail(w, 422, fmt.Sprintf("your %s plan allows %d station%s; upgrade the plan to add another (one site with Fuel, CNG and Lube is one station)", strings.ToUpper(plan[:1])+plan[1:], limit, map[bool]string{true: "", false: "s"}[limit == 1]))
 			return
 		}
+	}
+	if (q.Action == "pay" || q.Action == "loan") && len(q.ID) < 8 {
+		app.Fail(w, 422, "this request has no reference, reopen the form and try again")
+		return
+	}
+	if q.Action == "pay" && (q.Amount <= 0 || q.Amount > 1_000_000_000_000) {
+		app.Fail(w, 422, "enter an amount above zero")
+		return
+	}
+	if q.Action == "undopay" && q.Item <= 0 {
+		app.Fail(w, 422, "choose the payment to reverse")
+		return
 	}
 	if q.Action == "loan" && (q.Amount <= 0 || q.Amount > 1_000_000_000_000) {
 		app.Fail(w, 422, "check the loan amount")
@@ -177,8 +190,10 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 			app.Fail(w, 422, "the loan installment must be smaller than the salary payment")
 			return
 		}
-		query = `INSERT INTO payroll(unit_id,staff_id,kind,amount,account) SELECT unit_id,id,$3,$4,$5 FROM parties WHERE unit_id=$1 AND id=$2 AND type='staff'`
-		args = []any{q.Unit, q.Party, q.Type, q.Amount, q.Account}
+		query = `INSERT INTO payroll(unit_id,staff_id,kind,amount,account,loan) SELECT unit_id,id,$3,$4,$5,$6 FROM parties WHERE unit_id=$1 AND id=$2 AND type='staff'`
+		args = []any{q.Unit, q.Party, q.Type, q.Amount, q.Account, q.Loan}
+	case "undopay": // handled inside the transaction below
+		query, args = `SELECT 1`, nil
 	case "loan": // owner gives a loan: cash out, tracked as a receivable from the staff member
 		query = `WITH l AS (INSERT INTO staff_loans(unit_id,staff_id,kind,amount,note,actor) SELECT unit_id,id,'loan',$3,$4,$5 FROM parties WHERE unit_id=$1 AND id=$2 AND type='staff' AND active RETURNING unit_id)
 			INSERT INTO money(unit_id,account,amount,note) SELECT $1,$6,-$3::bigint,'staff loan' FROM l`
@@ -219,7 +234,82 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		app.Internal(w, err)
 		return
 	}
+	// P0-02: a retried request (same reference) is answered as already saved and never posted twice.
+	if q.Action == "pay" || q.Action == "loan" {
+		res, e := tx.ExecContext(r.Context(), `INSERT INTO ops(id) VALUES($1) ON CONFLICT DO NOTHING`, q.ID)
+		if e != nil {
+			app.Internal(w, e)
+			return
+		}
+		if k, _ := res.RowsAffected(); k == 0 {
+			out["already"] = "true"
+			if err = tx.Commit(); err != nil {
+				app.Internal(w, err)
+				return
+			}
+			app.JSON(w, 201, out)
+			return
+		}
+	}
 	var n, id int64
+	if q.Action == "pay" {
+		// Remaining salary = salary - advances this month - salary already paid this month. Nothing may exceed it.
+		var left int64
+		if err = tx.QueryRowContext(r.Context(), `SELECT p.salary-coalesce((SELECT sum(amount) FROM payroll WHERE staff_id=p.id AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')),0)
+			FROM parties p WHERE p.unit_id=$1 AND p.id=$2 AND p.type='staff'`, q.Unit, q.Party).Scan(&left); err != nil {
+			app.Fail(w, 422, "staff member not found in this business")
+			return
+		}
+		if q.Amount > left {
+			app.Fail(w, 422, rsText(q.Amount)+" is more than the remaining salary of "+rsText(left)+" (salary minus advances and salary already paid this month)")
+			return
+		}
+	}
+	if q.Action == "undopay" {
+		// Reverse one salary or advance payment exactly once: cash and expense are put back, an installment returns to the loan.
+		var kind, account string
+		var amount, loan int64
+		e := tx.QueryRowContext(r.Context(), `UPDATE payroll SET reversed_at=now(),reversed_by=$3 WHERE id=$1 AND staff_id=$2 AND unit_id=$4 AND reversed_at IS NULL RETURNING kind,amount,loan,account`,
+			q.Item, q.Party, who.Name, q.Unit).Scan(&kind, &amount, &loan, &account)
+		if e == sql.ErrNoRows {
+			out["already"] = "true"
+			if err = tx.Commit(); err != nil {
+				app.Internal(w, err)
+				return
+			}
+			app.JSON(w, 201, out)
+			return
+		}
+		if e != nil {
+			app.Internal(w, e)
+			return
+		}
+		for _, st := range []struct {
+			q string
+			a []any
+		}{
+			{`INSERT INTO money(unit_id,account,amount,note) VALUES($1,$2,$3,$4)`, []any{q.Unit, account, amount, kind + " reversed"}},
+			{`INSERT INTO expenses(unit_id,category,amount) SELECT $1,'salary',-$2::bigint WHERE $3='salary'`, []any{q.Unit, amount, kind}},
+			{`INSERT INTO staff_loans(unit_id,staff_id,kind,amount,note,actor) SELECT $1,$2,'undo_repayment',$3::bigint,'installment returned by a reversed salary payment',$4 WHERE $3::bigint>0`, []any{q.Unit, q.Party, loan, who.Name}},
+			{`INSERT INTO money(unit_id,account,amount,note) SELECT $1,$2,-$3::bigint,'loan installment reversed' WHERE $3>0`, []any{q.Unit, account, loan}},
+		} {
+			if _, e = tx.ExecContext(r.Context(), st.q, st.a...); e != nil {
+				app.Internal(w, e)
+				return
+			}
+		}
+		if _, e = tx.ExecContext(r.Context(), `INSERT INTO audit(unit_id,staff_id,actor,detail) VALUES($1,$2,$3,$4)`, q.Unit, q.Party, who.Name,
+			"Reversed "+map[string]string{"salary": "salary payment to ", "advance": "advance given to "}[kind]+staffName(r.Context(), tx, q.Unit, q.Party)+" "+rsText(amount)); e != nil {
+			app.Internal(w, e)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			app.Internal(w, err)
+			return
+		}
+		app.JSON(w, 201, out)
+		return
+	}
 	if q.Action == "staff" {
 		if err = tx.QueryRowContext(r.Context(), query, args...).Scan(&id); err == nil {
 			n, q.Party = 1, id

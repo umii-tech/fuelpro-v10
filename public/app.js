@@ -12,13 +12,14 @@ const sum = (a, k) => a.reduce((t, x) => t + x[k], 0);
 const KINDS = {fuel: ['Fuel', 'L'], cng: ['CNG', 'kg'], lube: ['Lube', 'pcs']};
 const manageOps = body => api('ops', {unit: unit.id, ...body});
 let ops, billing, queue, cash, opId = crypto.randomUUID(), hist, purchaseId = crypto.randomUUID();
-let token = sessionStorage.getItem('t'), me, unit, data, page, profile, saleId = crypto.randomUUID(), timer;
-const show = (t, bad) => {
+let token = sessionStorage.getItem('t'), me, unit, data, page, profile, saleId = crypto.randomUUID(), timer, payId = crypto.randomUUID();
+const show = (t, bad, retry) => {
   const box = $('#msg'); clearTimeout(timer);
   box.replaceChildren(...(t ? [el('span', {textContent: t})] : []));
   box.classList.toggle('error', !!bad);
+  if (retry) box.append(el('button', {className: 'btn-line ml-2', textContent: 'Retry', onclick: () => { box.replaceChildren(); retry(); }}));
   if (bad) box.append(el('button', {className: 'btn-line ml-2', textContent: 'Dismiss', onclick: () => box.replaceChildren()}));
-  else timer = setTimeout(() => box.replaceChildren(), 6000);
+  else timer = setTimeout(() => box.replaceChildren(), 4000);
 };
 function ask(title, lines, {label = 'Confirm', tone = 'btn', reason = false, field = 'Reason'} = {}) {
   return new Promise(done => {
@@ -56,6 +57,7 @@ async function api(path, body) {
   if (!body && r.status >= 500) r = await send();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Error(d.error || 'Request failed');
+  if (body) for (const k of Object.keys(cache)) delete cache[k]; // a save makes every cached screen stale
   return d;
 }
 const manage = body => api('manage', {unit: unit?.id, ...body});
@@ -103,8 +105,11 @@ function form(title, fields, save, press = 'Save') {
   const f = el('form', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}), ...fields, button);
   f.onsubmit = async e => {
     e.preventDefault(); button.disabled = true; button.classList.add('busy'); f.querySelector('.formerr')?.remove();
-    try { const note = await save(Object.fromEntries(new FormData(f)), f); await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
-    catch (err) { fail(f, err.message); }
+    let note;
+    try { note = await save(Object.fromEntries(new FormData(f)), f); } // the server acknowledged the save
+    catch (err) { fail(f, err.message); button.disabled = false; button.classList.remove('busy'); return; }
+    try { await loadMe(); await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
+    catch (err) { show(`Saved${typeof note === 'string' ? ': ' + note : ''}, but the screen could not refresh: ${err.message}`, true); }
     button.disabled = false; button.classList.remove('busy');
   };
   return f;
@@ -141,6 +146,7 @@ function staffFields(p = {}) {
     input('salary', 'Monthly salary (Rs.)', 'number', true, p.salary ? p.salary / 100 : 0),
     Object.assign(input('pin', p.id ? 'New PIN (leave empty to keep)' : 'PIN, 4 to 6 digits', 'password', !p.id), {inputMode: 'numeric'})];
 }
+const staffName = id => of('staff').find(x => x.id === id)?.name || 'staff';
 const saveStaff = (v, extra) => manage({action: 'staff', name: v.name, phone: v.phone, role: v.role, pin: v.pin, reason: v.reason || '', amount: n(v.salary, 100), ...extra});
 // Warn, without blocking, when a staff profile is saved with a zero salary.
 const salaryWarn = f => {
@@ -186,20 +192,22 @@ function hero() {
 function chart() {
   const d = data.daily || [];
   if (!d.length) return el('p', {textContent: 'Sales appear here after the first saved shift or counter sale.'});
-  const W = 340, H = 170, top = Math.max(1, ...d.map(x => x.sales)), bw = W / d.length, base = H - 30, plot = H - 46;
+  const W = 340, H = 170, top = Math.max(1, ...d.map(x => x.sales)), base = H - 30, plot = H - 46;
   const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
   for (const [k, v] of Object.entries({viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': 'Sales of the last 14 days'})) svg.setAttribute(k, v);
   const put = (tag, attrs, ...kids) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); svg.append(e); return e; };
+  const short = v => v >= 1e7 ? (v / 1e7).toFixed(v % 1e7 ? 1 : 0) + 'M' : v >= 1e5 ? Math.round(v / 1e5) + 'k' : Math.round(v).toLocaleString('en-PK');
+  const ticks = [[top, base - plot], [top / 2, base - plot / 2], [0, base]].map(([v, y]) => ['Rs. ' + short(v / 100), y]);
+  const axis = Math.max(...ticks.map(([t]) => t.length)) * 5.6 + 8; // the left margin is as wide as the longest label, so nothing is clipped
   d.forEach((x, i) => {
-    const h = Math.max(1, Math.round(plot * x.sales / top)), left = 28 + i * (W - 28) / d.length, w = (W - 28) / d.length;
+    const h = Math.max(1, Math.round(plot * x.sales / top)), left = axis + i * (W - axis) / d.length, w = (W - axis) / d.length;
     const tip = put('title', {}, `${dmy(x.day)}: sale ${rs(x.sales)}${x.variance ? `, variance ${rs(x.variance)}` : ''}`);
     put('rect', {x: left + 2, y: base - h, width: w - 4, height: h, rx: 3, fill: x.day === day() ? 'var(--o1)' : 'rgba(100,116,139,.55)'}, tip);
     put('text', {x: left + w / 2, y: H - 12, 'text-anchor': 'middle', 'font-size': 10, fill: 'rgba(148,163,184,.9)'}, x.day.slice(8));
   });
   // 23. Y axis: the top, middle and zero values, in short form.
-  const short = v => v >= 1e7 ? (v / 1e7).toFixed(v % 1e7 ? 1 : 0) + 'M' : v >= 1e5 ? Math.round(v / 1e5) + 'k' : Math.round(v).toLocaleString('en-PK');
-  [[top, base - plot], [top / 2, base - plot / 2], [0, base]].forEach(([v, y]) => put('text', {x: 24, y: y + 3, 'text-anchor': 'end', 'font-size': 9, fill: 'rgba(148,163,184,.9)'}, 'Rs. ' + short(v / 100)));
-  put('line', {x1: 28, x2: W, y1: base, y2: base, stroke: 'rgba(148,163,184,.35)', 'stroke-width': 1});
+  ticks.forEach(([t, y]) => put('text', {x: axis - 4, y: y + 3, 'text-anchor': 'end', 'font-size': 9, fill: 'rgba(148,163,184,.9)'}, t));
+  put('line', {x1: axis, x2: W, y1: base, y2: base, stroke: 'rgba(148,163,184,.35)', 'stroke-width': 1});
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: 'Sales, last 14 days (Pakistan days, PKT)'}), svg);
 }
 function icon(name) {
@@ -214,7 +222,7 @@ function bottomNav() {
   const rest = all.filter(p => !main.includes(p));
   $('#bottom').replaceChildren(...main.map(p => item(p, () => go(p))), ...(rest.length ? [item('More', openMenu)] : []));
 }
-let onDate = '';
+let onDate = '', attDay = day();
 const shiftTable = (title, shifts, empty, action) => table(title, ['Date', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Status'], shifts.map(x => [when(x.created_at), x.staff, byName(x.entered_by), rs(x.sales), vr(x.variance), pill(x.reversed ? 'reversed' : 'approved')]), empty, action);
 const pkDay = d => new Date(d).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'});
 const pages = {
@@ -242,7 +250,7 @@ const pages = {
   },
   'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales')), perStation('sales')], ['Variance today', rs(sum(data, 'variance')), perStation('variance')], ['Customers owe', rs(sum(data, 'receivable')), perStation('receivable')], [sum(data, 'payable') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable'))), perStation('payable')]]),
     table('Stations today', ['Business', 'Sales', 'Variance', 'Pending', 'Udhaar', 'Payable'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u.sales), rs(u.variance), String(u.flagged), rs(u.receivable), u.payable < 0 ? `Advance ${rs(-u.payable)}` : rs(u.payable)])),
-    more('+ New station', form('Add station', [input('name', 'Station name (one site, however many fuel, CNG or lube businesses it has)', 'text')], async v => { await manage({action: 'station', name: v.name}); await loadMe(); }, 'Add station'))],
+    more('+ New station', form('Add station', [input('name', 'Station name (one site, however many fuel, CNG or lube businesses it has)', 'text')], async v => { await manage({action: 'station', name: v.name}); }, 'Add station'))],
   Dashboard: () => [hero(), chart(),
     ...(data.items.some(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder) ? [list('Low stock', data.items.filter(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder).map(i => `${i.name}: ${qty(i.stock)} ${KINDS[unit.kind][1]} left, reorder at ${qty(i.reorder)}`))] : []),
     stats([['Sales, last 100 shifts', rs(sum(data.shifts.filter(s => !s.reversed), 'sales')), () => [['Date', 'Salesman', 'Sales'], data.shifts.filter(s => !s.reversed).map(s => [when(s.created_at), s.staff, rs(s.sales)])]], ['Customers owe', rs(sum(of('customer'), 'balance')), balances('customer')], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance'))), balances('supplier')], ['Staff', String(of('staff').length), () => [['Name'], of('staff').map(p => [p.name])]],
@@ -321,7 +329,10 @@ const pages = {
       const answer = await ask(back ? 'Send this shift back?' : approve ? 'Approve this shift?' : 'Reject this shift?', [`${s.staff}, ${i.date || when(s.created_at)}`, `Litres/kg: ${qty(litres(i))}`, `Sale ${rs(t.sale)}`, `Variance ${rs(t.variance)}`],
         {label: back ? 'Send back' : approve ? 'Approve shift' : 'Reject shift', tone: back ? 'btn-warn' : approve ? 'btn' : 'btn-bad', reason: !approve});
       if (!answer) return;
-      try { await api('approve', {unit: unit.id, id: s.id, approve, back, note: approve ? '' : answer}); await loadMe(); await refresh(); show(back ? 'Sent back to salesman' : approve ? 'Shift approved and posted' : 'Shift rejected'); } catch (e) { show(e.message, true); }
+      try { await api('approve', {unit: unit.id, id: s.id, approve, back, note: approve ? '' : answer}); }
+      catch (e) { show('Decision not saved: ' + e.message, true); return; }
+      try { await loadMe(); await refresh(); show(back ? 'Sent back to salesman' : approve ? 'Shift approved and posted' : 'Shift rejected'); }
+      catch (e) { show('Decision saved, but the screen could not refresh. Reload to see it.', true); }
     };
     return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${nice(i.shift_type) || 'Day'} shift, ${dmy(i.date)} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
       `Sale ${rs(t.sale)}, expected ${rs(t.expected)}, counted ${rs(i.counted)}, variance ${rs(t.variance)}`,
@@ -407,15 +418,20 @@ const pages = {
     dip.oninput();
     // 15. Attendance: one line per staff member for the chosen day; the grid below keeps two weeks.
     const STATUS = [['present', 'P'], ['late', 'L'], ['half_day', 'H'], ['absent', 'A'], ['leave', 'V']];
-    const dayBox = dateField('day', 'Day', true, day());
+    const dayBox = dateField('day', 'Day', true, attDay);
     const grid = el('div');
-    const mark = async (staff, d, status) => { try { await manageOps({action: 'attendance', id: staff, day: d, text: status}); await refresh(); show('Attendance saved'); } catch (e) { show(e.message, true); } };
+    const mark = async (staff, d, status) => {
+      try { await manageOps({action: 'attendance', id: staff, day: d, text: status}); } // saved only when the server says so
+      catch (e) { show('Attendance was not saved: ' + e.message, true); return; }
+      try { await refresh(); show('Attendance saved'); }
+      catch (e) { show('Attendance saved, but the screen could not refresh. Reload to see it.', true); }
+    };
     const draw = () => {
       const d = dayBox.querySelector('input[type=hidden]').value, have = Object.fromEntries((ops.attendance_days || []).filter(a => a.day === d).map(a => [a.staff_id, a.status]));
       grid.replaceChildren(table(`Attendance for ${dmy(d)}`, ['Staff', ...STATUS.map(([k, label]) => nice(k))], of('staff').map(p => [p.name, ...STATUS.map(([k, letter]) =>
         el('button', {type: 'button', className: have[p.id] === k ? 'btn sm' : 'btn-line sm', textContent: letter, ariaLabel: `${p.name}: ${nice(k)}`, onclick: () => mark(p.id, d, k)}))]), 'Add staff profiles first'));
     };
-    dayBox.oninput = draw;
+    dayBox.oninput = () => { const v = dayBox.querySelector('input[type=hidden]').value; if (v) { attDay = v; draw(); } };
     draw();
     const days = [...new Set((ops.attendance_days || []).map(a => a.day))].sort().reverse();
     const pick = el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: 'Mark attendance'}), dayBox, grid);
@@ -452,18 +468,18 @@ const pages = {
       const rate = n(v.rate, 100), sale = n(v.sale, 100) || i.price, q = n(v.qty, 1000), carriage = n(v.carriage, 100), tip = n(v.tip, 100), bill = value(q, rate);
       const stock = i.stock || 0, newCost = stock > 0 && i.cost > 0 ? Math.round((stock * i.cost + q * rate) / (stock + q)) : rate;
       info.textContent = `Now: cost ${i.cost ? rs(i.cost) : 'not set'}, sale ${rs(i.price)}${i.last_rate ? `, last purchase ${rs(i.last_rate)}` : ', first purchase'} | Bill ${rs(bill)} + carriage ${rs(carriage)} + tip ${rs(tip)} = ${rs(bill + carriage + tip)}`
-        + (rate ? ` | Average cost after ${rs(newCost)}, margin ${rs(sale - newCost)} per ${KINDS[unit.kind][1]}` : '') + (i.stock == null ? '' : ` | Stock after ${qty(stock + q)}`);
+        + (rate ? ` | Margin on this delivery's rate ${rs(sale - rate)} per ${KINDS[unit.kind][1]}; on the new average cost ${rs(newCost)} it is ${rs(sale - newCost)}` : '') + (i.stock == null ? '' : ` | Stock after ${qty(stock + q)}`);
     };
     // 18. A printed invoice carries the business and the developer line.
     const invoice = p => {
       document.querySelector('.slip')?.remove();
       document.body.append(el('div', {className: 'slip'}, el('h3', {textContent: `${unit.station}: purchase invoice ${p.invoice}`}), el('p', {textContent: `Supplier ${p.supplier} · ${when(p.created_at)}`}),
         el('p', {textContent: `${p.item}: ${qty(p.qty)} ${KINDS[unit.kind][1]} × ${rs(p.rate)} = ${rs(p.total)}`}), el('p', {textContent: `Carriage ${rs(p.carriage)} · Driver tip ${rs(p.tip)} · Grand total ${rs(p.total + p.carriage + p.tip)}`}),
-        el('p', {textContent: `Sale rate ${rs(p.sale_rate)} · Average cost after this delivery ${p.cost ? rs(p.cost) : 'not recorded'}`}), el('p', {textContent: 'Developed by Umar Tech Studio · 0316-8432329'})));
+        el('p', {textContent: `Sale rate ${rs(p.sale_rate)} · Average cost after this delivery ${p.cost ? rs(p.cost) : 'historical cost not recorded'}`}), el('p', {textContent: 'Developed by Umar Tech Studio · 0316-8432329'})));
       print();
     };
     return [f, table('Purchase history', ['Time (PKT)', 'Supplier', 'Invoice', 'Product', `Qty (${KINDS[unit.kind][1]})`, 'Old cost', 'New cost', 'Rate', 'Sale rate', 'Margin on new cost', 'Bill', 'Carriage', 'Tip', 'Print'],
-      hist.purchases.map(p => [when(p.created_at), p.supplier, p.invoice, p.item, qty(p.qty), p.old_cost ? rs(p.old_cost) : p.old_rate ? 'n/a' : 'first', p.cost ? rs(p.cost) : 'n/a', rs(p.rate), rs(p.sale_rate), p.cost ? vr(p.sale_rate - p.cost) : 'n/a', rs(p.total), rs(p.carriage), rs(p.tip),
+      hist.purchases.map(p => [when(p.created_at), p.supplier, p.invoice, p.item, qty(p.qty), p.old_cost ? rs(p.old_cost) : p.old_rate ? 'Not recorded' : 'First purchase', p.cost ? rs(p.cost) : 'Historical cost not recorded', rs(p.rate), rs(p.sale_rate), p.cost ? vr(p.sale_rate - p.cost) : 'Not recorded (no historical cost)', rs(p.total), rs(p.carriage), rs(p.tip),
         el('button', {className: 'btn-line sm', textContent: 'Print', onclick: () => invoice(p)})]), 'No purchases recorded yet')];
   },
   History: () => {
@@ -499,26 +515,38 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
     const edit = form('Edit profile', [...staffFields(p), input('reason', 'Reason, needed if PIN changes', 'text', false), select('active', 'Account', [{id: '1', name: 'Active'}, {id: '0', name: 'Disabled'}], p.active ? '1' : '0')], v => saveStaff(v, {party: p.id, active: v.active === '1'}), 'Save changes');
     salaryWarn(edit);
     // 16. Loans: the owner gives a loan, salary installments repay it, the balance shows here.
-    const paid = form('Pay salary or advance', [select('type', 'Type', [{id: 'salary', name: 'Salary'}, {id: 'advance', name: 'Advance'}]), input('amount', 'Amount (Rs.)'),
+    const paid = form('Pay salary or advance', [select('type', 'Type', [{id: 'salary', name: 'Salary'}, {id: 'advance', name: 'Advance'}]), input('amount', `Amount (Rs., remaining salary ${rs(p.remaining)})`),
       input('loan', 'Loan installment to cut from this salary (Rs.)', 'number', false), select('account', 'Paid from', accounts, 'cash')], async v => {
-      const r = await manage({action: 'pay', account: v.account, party: p.id, type: v.type, amount: n(v.amount, 100), loan: n(v.loan, 100)});
-      return n(v.loan, 100) > 0 ? `Paid. Cash out ${rs(n(v.amount, 100) - n(v.loan, 100))}, loan installment ${rs(n(v.loan, 100))}` : 'Paid';
+      const r = await manage({action: 'pay', account: v.account, party: p.id, type: v.type, amount: n(v.amount, 100), loan: n(v.loan, 100), id: payId}); // a retried request carries the same reference
+      payId = crypto.randomUUID();
+      return r.already ? 'This payment was already saved earlier' : n(v.loan, 100) > 0 ? `Paid. Cash out ${rs(n(v.amount, 100) - n(v.loan, 100))}, loan installment ${rs(n(v.loan, 100))}` : 'Paid';
     }, 'Pay');
     const installments = () => data.loans.filter(l => l.kind === 'repayment').reduce((t, l) => t + l.amount, 0);
     return [el('button', {className: 'btn', textContent: 'Back to staff', onclick: () => { profile = 0; render(); }}),
-      stats([['Salary', rs(p.salary)], ['Salary paid this month', rs(p.paid)], ['Remaining salary', rs(p.salary - p.paid)], ['Advances this month', rs(p.adv || 0)], ['Recent variance', rs(sum(live, 'variance')), () => [['Date', 'Salesman', 'Variance'], live.map(s => [when(s.created_at), s.staff, vr(s.variance)])]]]),
+      stats([['Salary', rs(p.salary)], ['Salary paid this month', rs(p.paid)], ['Remaining salary', rs(p.remaining)], ['Advances this month', rs(p.adv || 0)], ['Recent variance', rs(sum(live, 'variance')), () => [['Date', 'Salesman', 'Variance'], live.map(s => [when(s.created_at), s.staff, vr(s.variance)])]]]),
       stats([['Loan balance', rs(p.loan)], ['Loan installments paid', rs(installments()), () => [['Date', 'By', 'Amount'], data.loans.filter(l => l.kind === 'repayment').map(l => [when(l.created_at), byName(l.actor), rs(l.amount)])]],
         ['Loan given', rs(data.loans.filter(l => l.kind === 'loan').reduce((t, l) => t + l.amount, 0)), () => [['Date', 'By', 'Amount', 'Note'], data.loans.filter(l => l.kind === 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.amount), l.note])]]]),
       paid,
       ...(me.owner ? [form('Give a staff loan', [input('amount', 'Loan amount (Rs.)'), input('reason', 'Purpose', 'text'), select('account', 'Paid from', accounts, 'cash')],
-        async v => { await manage({action: 'loan', party: p.id, amount: n(v.amount, 100), reason: v.reason, account: v.account}); return 'Loan recorded'; }, 'Give loan')] : []),
+        async v => { const r = await manage({action: 'loan', party: p.id, amount: n(v.amount, 100), reason: v.reason, account: v.account, id: payId}); payId = crypto.randomUUID(); return r.already ? 'This loan was already recorded' : 'Loan recorded'; }, 'Give loan')] : []),
+      (() => { // the owner may reverse a payment; it is posted back exactly once
+        const reverse = r => {
+          const b = el('button', {className: 'btn-bad sm', textContent: 'Reverse'});
+          b.onclick = async () => {
+            if (!await ask(`Reverse this ${nice(r.kind.toLowerCase())} payment?`, [`${staffName(r.staff_id)}: ${nice(r.kind.toLowerCase())} ${rs(r.amount)}${r.loan ? ', loan installment ' + rs(r.loan) : ''}`, 'Cash and salary are put back exactly once.'], {label: 'Reverse payment', tone: 'btn-bad'})) return;
+            try { await manage({action: 'undopay', party: r.staff_id, item: r.id}); await refresh(); show('Payment reversed'); } catch (e) { show(e.message, true); }
+          };
+          return b;
+        };
+        return table('Salary and advance payments', ['Time (PKT)', 'Type', 'Amount', 'Loan installment', 'From', 'Status', ''], (data.payroll || []).map(r => [when(r.created_at), nice(r.kind), rs(r.amount), r.loan ? rs(r.loan) : '-', nice(r.account), r.reversed ? 'Reversed' : 'Current', me.owner && !r.reversed ? reverse(r) : '-']), 'No salary or advance payments yet');
+      })(),
       el('button', {className: 'btn', textContent: 'Print salary slip', onclick: async () => {
         try {
           const o = await api('ops?unit=' + unit.id);
           const a = o.attendance.find(x => x.name === p.name) || {present: 0, late: 0, absent: 0, half: 0, leave: 0};
           document.querySelector('.slip')?.remove();
           document.body.append(el('div', {className: 'slip'}, ...[`${unit.station}: salary slip, ${new Date().toLocaleDateString('en-PK', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'})}`, `Name: ${p.name} (Staff ID ${p.staff_code})`,
-            `Monthly salary: ${rs(p.salary)}`, `Salary paid this month: ${rs(p.paid)} · Advances this month: ${rs(p.adv || 0)}`, `Remaining salary: ${rs(p.salary - p.paid)}`, `Loan balance: ${rs(p.loan)}`,
+            `Monthly salary: ${rs(p.salary)}`, `Salary paid this month: ${rs(p.paid)} · Advances this month: ${rs(p.adv || 0)}`, `Remaining salary: ${rs(p.remaining)}`, `Loan balance: ${rs(p.loan)}`,
             `Present ${a.present}, late ${a.late}, half day ${a.half}, leave ${a.leave}, absent ${a.absent}`, 'Signature: ______________', 'Developed by Umar Tech Studio · 0316-8432329'].map(t => el('p', {textContent: t}))));
           print();
         } catch (e) { show(e.message, true); }
@@ -529,11 +557,11 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
   'My record': () => [list('Shift requests', data.requests.map(r => el('div', {className: 'row'}, el('p', {textContent: `${when(r.created_at)}${r.decided_at ? ' · ' + r.decided_by : ''} ${r.note}`}), pill(r.status)))), list('My shifts', data.shifts.map(shiftRow))],
   Settings: () => [...(me.staff ? [form('Change my PIN', [input('pin', 'New PIN', 'password')], async v => { await manage({action: 'mypin', pin: v.pin}); return 'PIN changed'; }, 'Save PIN')] : []),
     ...(me.role === 'salesman' || !unit ? [] : [ // a new business with no station yet still reaches backup and restore below
-      list('Staff sign in', [`Staff sign in with Station Code ${me.units.find(u => u.id === unit.id)?.code || ''}, their own Staff ID (shown on the Staff page) and PIN.`]),
-      ...(me.owner ? [form('Station name', [input('name', 'Name', 'text', true, unit.station)], async v => { await manage({action: 'rename', name: v.name}); await loadMe(); }, 'Save name')] : []),
-      ...(me.owner ? [form('Station Code (3 to 10 letters or digits)', [input('code', 'New code', 'text')], async v => { await manage({action: 'stationcode', code: v.code}); await loadMe(); }, 'Save code')] : []),
-      form('Cash variance limit', [input('limit', 'Flag shifts above (Rs.)', 'number', true, unit.variance_limit / 100)], async v => { await manage({action: 'limit', amount: n(v.limit, 100)}); await loadMe(); }, 'Save limit'),
-      ...(me.owner && unit.kind === 'lube' ? [form('Salesman discount limit', [input('pct', 'Percent', 'number', true, unit.discount_pct)], async v => { await manage({action: 'discount', amount: Math.round(Number(v.pct))}); await loadMe(); }, 'Save limit')] : []),
+      list('Staff sign in', [`Station Code ${me.units.find(u => u.id === unit.id)?.code || ''} belongs to the whole site ${unit.station}: its Fuel, CNG and Lube businesses share one code.`, 'A person signs in with Station Code + Staff ID + PIN; the Staff ID (on the Staff page) decides which business they enter, so a Fuel staff ID never opens CNG or Lube.']),
+      ...(me.owner ? [form('Station name', [input('name', 'Name', 'text', true, unit.station)], async v => { await manage({action: 'rename', name: v.name}); }, 'Save name')] : []),
+      ...(me.owner ? [form('Station Code (3 to 10 letters or digits)', [input('code', 'New code', 'text')], async v => { await manage({action: 'stationcode', code: v.code}); }, 'Save code')] : []),
+      form('Cash variance limit', [input('limit', 'Flag shifts above (Rs.)', 'number', true, unit.variance_limit / 100)], async v => { await manage({action: 'limit', amount: n(v.limit, 100)}); }, 'Save limit'),
+      ...(me.owner && unit.kind === 'lube' ? [form('Salesman discount limit', [input('pct', 'Percent', 'number', true, unit.discount_pct)], async v => { await manage({action: 'discount', amount: Math.round(Number(v.pct))}); }, 'Save limit')] : []),
       form('Product and rate', [input('name', 'Product name (same name changes the rate)', 'text'), input('price', 'Sale rate (Rs.)'), input('cost', 'Purchase cost of existing stock', 'number', false), ...(unit.kind === 'cng' ? [] : [input('qty', 'Opening stock, new product only', 'number', false)]), input('reorder', 'Low stock alert at, 0 = off (same name changes it)', 'number', false)],
         v => manage({action: 'item', name: v.name, price: n(v.price, 100), qty: n(v.qty, 1000), amount: n(v.cost, 100), reorder: n(v.reorder, 1000)}), 'Save product'),
       ...(unit.kind === 'lube' ? [] : [nozzleTable(), form('Add nozzle', [input('name', 'Nozzle name', 'text'), select('item', 'Product', data.items), input('qty', 'Meter reading')],
@@ -550,7 +578,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
           e.target.after(summary, el('button', {className: 'btn mt-2', textContent: 'Restore this backup', onclick: async () => {
             const typed = await ask('Restore this backup?', ['Every station, shift, party and entry in the file is copied into this business with new numbers.', 'Type the business name to confirm.'], {label: 'Restore now', tone: 'btn-warn', reason: true, field: 'Business name'});
             if (!typed) return;
-            try { const r = await api('restore', {confirm: typed, data: d}); show(r.message || 'Restored'); await loadMe(); go('Dashboard'); } catch (err) { show(err.message, true); }
+            try { const r = await api('report', {action: 'restore', confirm: typed, data: d}); show(r.message || 'Restored'); await loadMe(); go('Dashboard'); } catch (err) { show(err.message, true); }
           }}));
           summary.scrollIntoView({block: 'nearest'});
         } catch { show('Not a FuelPro backup file', true); }
@@ -649,6 +677,8 @@ async function refresh() {
   if (page === 'Accounts') want.cash = 'money?unit=' + u;
   if (['Purchases', 'History', 'Customers', 'Suppliers'].includes(page)) want.hist = 'history?unit=' + u;
   const got = Object.fromEntries(await Promise.all(Object.entries(want).map(async ([k, path]) => [k, await api(path)])));
+  // P0-03: data that names another business is never rendered under this one.
+  for (const [k, v] of Object.entries(got)) if (v && v.unit_id != null && Number(v.unit_id) !== Number(u)) throw Error(`the server answered for another business (${k}); please retry`);
   if (mine !== visit || asked !== page) return;
   if (page === 'Subscription') got.data = [];
   ({data = data, billing = billing, queue = queue, report = report, ops = ops, cash = cash, hist = hist} = got);
@@ -659,6 +689,9 @@ async function refresh() {
   document.body.classList.remove('loading');
   render();
 }
+// P0-03: the old screen goes away at once and the skeleton names the business being loaded, so old data is never mistaken for the new one.
+const skeleton = label => $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: label, role: 'status'}),
+  ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
 function go(p, push = true) {
   page = p; profile = 0;
   window.scrollTo(0, 0);
@@ -668,7 +701,7 @@ function go(p, push = true) {
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => (b.ariaCurrent = b.textContent.startsWith(p) ? 'page' : null));
   if (hit) { ({data, billing, queue, report, ops, cash, hist} = hit); render(); }
-  else if (!v.children.length) v.replaceChildren(...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
+  else skeleton(`Loading ${page}${unit ? ' for ' + unit.station + ': ' + KINDS[unit.kind][0] : ''}…`);
   v.inert = true; // the old screen stays visible but cannot be used until fresh data arrives
   document.body.classList.add('loading');
   const n = visit + 1;
@@ -689,6 +722,7 @@ window.addEventListener('popstate', () => { depth = Math.max(0, depth - 1); cons
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); sessionStorage.setItem('u', unit.id); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID();
+  const v = $('#view'); v.inert = true; skeleton(`Loading ${unit.station}: ${KINDS[unit.kind][0]}…`); // posting is impossible until fresh data arrives
   range = {from: day(30), to: day()}; onDate = ''; profile = 0; // 13. filters do not travel to the next business
   go(page === 'Owner dashboard' ? 'Dashboard' : page); };
 const signIn = body => async e => {
@@ -717,6 +751,9 @@ if (linkToken) {
   }
 }
 $('#staffIn').onsubmit = signIn(v => ({station: v.station.trim().toUpperCase(), staff_id: Number(v.staff), pin: v.pin}));
-if (token) enter().catch(() => { sessionStorage.clear(); token = null; show('Please sign in again'); });
+if (token) enter().catch(e => {
+  if (/could not reach|timed out/.test(e.message)) show('You are signed in, but the business list did not load. Check your signal.', true, () => location.reload());
+  else { sessionStorage.clear(); token = null; show('Please sign in again'); }
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 $('#boot')?.remove();

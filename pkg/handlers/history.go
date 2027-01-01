@@ -10,7 +10,7 @@ import (
 
 const month = `date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')`
 
-const historySQL = `SELECT json_build_object(
+const historySQL = `SELECT json_build_object('unit_id',$1::bigint,
  'gross',(SELECT coalesce(round(sum(-qty::numeric*(price-cost))/1000),0) FROM movements WHERE unit_id=$1 AND kind IN('sale','reversal') AND cost>0 AND ` + month + `)
  -(SELECT coalesce(sum(amount),0) FROM expenses WHERE unit_id=$1 AND category='discount' AND ` + month + `),
  'uncosted',(SELECT count(*) FROM movements WHERE unit_id=$1 AND kind='sale' AND cost=0 AND ` + month + `),

@@ -22,7 +22,7 @@ const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station
  FROM units u JOIN stations st ON st.id=u.station_id WHERE st.org_id=$1 ORDER BY st.name,u.id) x`
 
 // $2 is 0 for managers, or the salesman whose limited view this is.
-const unitSQL = `SELECT json_build_object(
+const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
  'daily',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT to_char(d,'YYYY-MM-DD') AS day,
    (SELECT coalesce(sum(s.sales),0) FROM shifts s WHERE s.unit_id=$1 AND $2=0 AND s.reversed_at IS NULL AND (s.created_at AT TIME ZONE 'Asia/Karachi')::date=d::date)
@@ -34,15 +34,17 @@ const unitSQL = `SELECT json_build_object(
  'parties',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.type,p.name,p.phone,p.role,p.active,
    CASE WHEN $2=0 THEN p.salary ELSE 0 END salary,
    CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM ledger WHERE party_id=p.id) ELSE 0 END balance,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='salary' AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid,
-   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END adv,
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='salary' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END paid,
+   CASE WHEN $2=0 THEN (SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END adv,
+   CASE WHEN p.type='staff' AND $2=0 THEN p.salary-(SELECT coalesce(sum(CASE kind WHEN 'salary' THEN amount ELSE 0 END),0) FROM payroll WHERE staff_id=p.id AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi'))-(SELECT coalesce(sum(amount),0) FROM payroll WHERE staff_id=p.id AND kind='advance' AND reversed_at IS NULL AND date_trunc('month',created_at AT TIME ZONE 'Asia/Karachi')=date_trunc('month',now() AT TIME ZONE 'Asia/Karachi')) ELSE 0 END remaining,
    CASE WHEN p.type='staff' THEN staff_code ELSE 0 END staff_code,
-   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'loan' THEN amount ELSE -amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan
+   CASE WHEN p.type='staff' THEN (SELECT coalesce(sum(CASE kind WHEN 'repayment' THEN -amount ELSE amount END),0) FROM staff_loans l WHERE l.staff_id=p.id) ELSE 0 END loan
    FROM parties p WHERE p.unit_id=$1 AND ($2=0 OR p.type<>'staff' OR p.id=$2) ORDER BY p.name) x),
  'shifts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.shift_type,s.reversed_at IS NOT NULL reversed,s.staff_id,p.name staff,s.entered_by,s.sales,s.counted,s.counted-s.expected variance,s.created_at FROM shifts s JOIN parties p ON p.id=s.staff_id WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
  'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
  'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
- 'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x))`
+ 'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
+ 'payroll',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT pr.id,pr.staff_id,pr.kind,pr.amount,pr.loan,pr.account,pr.created_at,pr.reversed_at IS NOT NULL reversed FROM payroll pr JOIN parties p2 ON p2.id=pr.staff_id WHERE pr.unit_id=$1 AND ($2=0 OR pr.staff_id=$2) ORDER BY pr.id DESC LIMIT 100) x))`
 
 func State(w http.ResponseWriter, r *http.Request) {
 	db, who, ok := app.Guard(w, r, http.MethodGet)

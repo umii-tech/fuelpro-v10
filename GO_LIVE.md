@@ -109,3 +109,30 @@ Who may do what (decided and applied in v28):
 - Salesman: own Shift Wizard, POS, own record and own PIN. Costs, salaries and profit are never sent to a salesman's browser.
 
 Urdu: there is no Urdu option. The one Urdu message was replaced with English.
+
+## Upgrade to v29
+1. **Back up first**, then run `db/013_v29.sql` once (safe to repeat), and deploy at once. Footer must show v29.
+2. The deployment still has exactly twelve API functions (Vercel Hobby limit); restore is reached through `POST /api/report`.
+3. Remaining salary now follows one rule on every screen: **Remaining salary = salary − advances this month − salary already paid this month**. A salary payment or advance above the remaining salary is refused with the reason. A retried payment (same request reference) is answered as "already saved" and never posted twice. The owner can reverse a salary or advance payment from the Staff page; it is put back exactly once.
+4. Station switching shows a loading screen with the new business name immediately; data that names another business is never shown.
+
+### Permission matrix (enforced on the server for every request)
+| Action | Owner | Manager | Salesman |
+|---|---|---|---|
+| Shift entry (own business) | yes | yes, posts at once | yes, goes for approval |
+| Approve / reject / send back shifts | yes | yes (not own shift; old dates owner only) | no |
+| POS sale, return | yes | yes | sale, within discount limit |
+| Office expense, transfer, supplier payment, customer receipt | yes | yes | no |
+| Opening balances, udhaar limit, station rename, station code | yes | no | no |
+| Products, rates, nozzles, cash variance limit | yes | yes | no |
+| Rate change history | recorded with the actor | recorded with the actor | not visible |
+| Meter reset | yes | no | no |
+| Purchases, stock, dips, capacity, attendance | yes | yes | no |
+| Customers, suppliers, staff profiles of salesmen | yes | yes | no |
+| Salary and advance payments | yes | yes (not to themselves) | no |
+| Reverse a salary or advance payment, staff loans | yes | no | no |
+| Backup download, restore, change password | yes | no | no |
+| Costs, salaries, profit, History, Reports | yes | yes | never sent to the browser |
+| Subscription admin (unlock, extend, suspend, decide) | platform owner only | no | no |
+
+A manager's scope is the one business (Fuel, CNG or Lube) their staff profile belongs to; a salesman's scope is their own shifts and sales in that business.

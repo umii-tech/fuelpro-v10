@@ -1,7 +1,7 @@
-// FuelPro v28. Network first, cache as the offline fallback: the app installs to the
+// FuelPro v29. Network first, cache as the offline fallback: the app installs to the
 // home screen and still opens with no signal, showing the shell with cached assets.
 // API calls are never cached and never answered from cache.
-const V = 'fuelpro-v28';
+const V = 'fuelpro-v29';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(Promise.all([
   self.clients.claim(),

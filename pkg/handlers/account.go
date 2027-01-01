@@ -95,7 +95,15 @@ func Account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	platform := app.Platform(who.Name)
-	if r.Method == http.MethodGet {
+	// P0-01: subscription administration is default-deny. Authority comes only from the
+	// server's PLATFORM_EMAILS list matched against the session's owner email; nothing in
+	// the request body (role, orgId, ownerId) can grant it.
+	if !platform && (q.Action == "term" || q.Action == "unlock" || q.Action == "decide") {
+		log.Printf("authorization: %s refused for org %d: platform owner only", q.Action, who.Org)
+		app.Fail(w, 403, "platform owner only")
+		return
+	}
+	if r.Method == http.MethodGet { // the business list is only ever filled for the platform owner
 		var out []byte
 		if err := db.QueryRowContext(ctx, accountSQL, who.Org, platform).Scan(&out); err != nil {
 			app.Internal(w, err)

@@ -12,7 +12,7 @@ import (
 // expenseHeads keeps office expense categories the same as shift expense heads.
 var expenseHeads = map[string]bool{"tea and food": true, "electricity": true, "repair": true, "transport": true, "cleaning": true, "other": true}
 
-const moneySQL = `SELECT json_build_object(
+const moneySQL = `SELECT json_build_object('unit_id',$1::bigint,
  'balances',(SELECT coalesce(json_object_agg(account,total),'{}') FROM (SELECT account,sum(amount) total FROM money WHERE unit_id=$1 GROUP BY account) x),
  'entries',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT account,amount,note,created_at FROM money WHERE unit_id=$1 AND amount<>0 ORDER BY id DESC LIMIT 200) x),
  'aging',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.name,p.credit_limit,coalesce(sum(l.amount),0) balance,
@@ -120,7 +120,7 @@ func Money(w http.ResponseWriter, r *http.Request) {
 	case "open_account":
 		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,$2,$3,'opening balance' WHERE NOT EXISTS(SELECT 1 FROM money WHERE unit_id=$1 AND account=$2 AND note='opening balance')`, q.Unit, q.To, q.Amount)
 	case "transfer":
-		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,a,v,'transfer' FROM (VALUES($2::text,-$4::bigint),($3::text,$4::bigint)) t(a,v) WHERE $2::text<>$3::text`, q.Unit, q.From, q.To, q.Amount)
+		run(`INSERT INTO money(unit_id,account,amount,note) SELECT $1,a,v,CASE WHEN v<0 THEN 'transfer to '||$3 ELSE 'transfer from '||$2 END FROM (VALUES($2::text,-$4::bigint),($3::text,$4::bigint)) t(a,v) WHERE $2::text<>$3::text`, q.Unit, q.From, q.To, q.Amount)
 		covered(q.From)
 	case "pay": // supplier
 		run(`INSERT INTO ledger(unit_id,party_id,amount,note) SELECT unit_id,id,-$3::bigint,'payment' FROM parties WHERE unit_id=$1 AND id=$2 AND type='supplier'`, q.Unit, q.Party, q.Amount)
