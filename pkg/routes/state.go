@@ -47,7 +47,7 @@ const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'requests',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT status,decided_by,note,created_at,decided_at FROM pending WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY created_at DESC LIMIT 30) x),
  'audit',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,actor,detail,created_at FROM audit WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
  'loans',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT staff_id,kind,amount,note,actor,created_at FROM staff_loans WHERE unit_id=$1 AND ($2=0 OR staff_id=$2) ORDER BY id DESC LIMIT 100) x),
- 'payroll',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT pr.id,pr.staff_id,pr.kind,pr.amount,pr.loan,pr.account,pr.created_at,pr.reversed_at IS NOT NULL reversed FROM payroll pr JOIN parties p2 ON p2.id=pr.staff_id WHERE pr.unit_id=$1 AND ($2=0 OR pr.staff_id=$2) ORDER BY pr.id DESC LIMIT 100) x))`
+ 'payroll',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT pr.id,pr.staff_id,pr.kind,pr.amount,pr.loan,pr.account,pr.sub_id,pr.created_at,pr.reversed_at IS NOT NULL reversed FROM payroll pr JOIN parties p2 ON p2.id=pr.staff_id WHERE pr.unit_id=$1 AND ($2=0 OR pr.staff_id=$2) ORDER BY pr.id DESC LIMIT 100) x))`
 
 func State(w http.ResponseWriter, r *http.Request) {
 	db, who, ok := app.Guard(w, r, http.MethodGet)

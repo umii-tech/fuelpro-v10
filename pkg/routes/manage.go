@@ -345,6 +345,10 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		app.Fail(w, 422, "that station code is already taken by another station")
 		return
 	}
+	if err != nil && strings.Contains(err.Error(), "not enough balance in this account") {
+		app.Fail(w, 422, "not enough balance in the chosen account: pick another account or a smaller amount")
+		return
+	}
 	if err != nil || n == 0 {
 		app.Fail(w, 422, "could not save: duplicate name, invalid value, or your plan station limit is reached")
 		return

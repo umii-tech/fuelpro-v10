@@ -46,6 +46,7 @@ const litres = i => (i.lines || []).reduce((t, l) => t + l.closing - l.opening -
 const value = (q, price) => Math.round(q * price / 1000);
 const accountsOf = type => (data.accounts || []).filter(a => a.type === type);
 const accountName = id => (data.accounts || []).find(a => a.id === id)?.name || '';
+const paidFrom = r => r.sub_id ? accountName(r.sub_id) || `Closed ${r.account} account` : r.account === 'bank' || r.account === 'digital' ? `${nice(r.account)} (general)` : nice(r.account);
 // The cash calculation shown before a shift is saved or decided. Same terms as totals().
 function hisab(i) {
   const t = totals(i), sum = a => (a || []).reduce((s, e) => s + (e.party_id ? e.amount : 0), 0);
@@ -88,6 +89,7 @@ function oilCard() {
       : `${o.name}: $${o.price.toFixed(2)} per barrel, ${d === 0 ? 'unchanged' : `${up ? 'up' : 'down'} $${Math.abs(d).toFixed(2)}`} (${dmy(o.date)})`}); }),
     el('small', {textContent: urdu ? 'ذریعہ: US EIA۔ تاخیر سے آتی ہے؛ یہ پاکستان کے ریٹ کی تصدیق یا پیشگوئی نہیں۔' : 'Source: US EIA, published with a delay. Not a forecast or confirmation of Pakistan rates.'}),
     el('button', {type: 'button', className: 'btn-line', textContent: urdu ? 'English' : 'اردو', onclick: () => { urdu = !urdu; draw(); }}));
+  box.append(el('p', {textContent: 'Loading world oil prices…'}));
   if (oil) draw();
   else api('oil').then(rows => { oil = rows; draw(); }).catch(e => box.replaceChildren(el('p', {textContent: 'World oil prices: ' + e.message})));
   return box;
@@ -99,7 +101,7 @@ async function request(path, body) {
   if (!body && r.status >= 500) r = await send();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Error(d.error || 'Request failed');
-  if (body) for (const k of Object.keys(cache)) delete cache[k]; // a save makes every cached screen stale
+  if (body) { for (const k of Object.keys(cache)) delete cache[k]; stationCopy = {}; } // a save makes every cached screen stale
   return d;
 }
 const manage = body => api('manage', {unit: unit?.id, ...body});
@@ -351,7 +353,8 @@ const pages = {
         ...(unnamed ? [el('small', {className: 'short', textContent: `${unnamed} row(s) have an amount without a name: not counted, choose the name or clear it`})] : []));
     };
     shift.oninput();
-    return [...(prev && !salesman ? [list('Last counted cash', [rs(prev.counted)])] : []), shift];
+    return [...(prev && !salesman ? [list('Last counted cash', [rs(prev.counted)])] : []),
+      ...(data.accounts?.length ? [] : [el('p', {className: 'card', textContent: me.owner ? 'No bank or digital account yet. Add one under Accounts before recording bank or digital money.' : 'No bank or digital account yet. Ask the owner to add one before recording bank or digital money.'})]), shift];
   },
   Subscription: () => {
     const o = billing.org;
@@ -612,12 +615,12 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
         const reverse = r => {
           const b = el('button', {className: 'btn-bad sm', textContent: 'Reverse'});
           b.onclick = async () => {
-            if (!await ask(`Reverse this ${nice(r.kind.toLowerCase())} payment?`, [`${staffName(r.staff_id)}: ${nice(r.kind.toLowerCase())} ${rs(r.amount)}${r.loan ? ', loan installment ' + rs(r.loan) : ''}`, 'Cash and salary are put back exactly once.'], {label: 'Reverse payment', tone: 'btn-bad'})) return;
+            if (!await ask(`Reverse this ${nice(r.kind.toLowerCase())} payment?`, [`${staffName(r.staff_id)}: ${nice(r.kind.toLowerCase())} ${rs(r.amount)}${r.loan ? ', loan installment ' + rs(r.loan) : ''}`, `The money goes back to ${paidFrom(r)} and the salary is restored, exactly once.`], {label: 'Reverse payment', tone: 'btn-bad'})) return;
             try { await manage({action: 'undopay', party: r.staff_id, item: r.id}); await refresh(); show('Payment reversed'); } catch (e) { show(e.message, true); }
           };
           return b;
         };
-        return table('Salary and advance payments', ['Time (PKT)', 'Month counted', 'Type', 'Amount', 'Loan installment', 'From', 'Status', ''], pays.map(r => [when(r.created_at), monthOf(r.created_at), nice(r.kind), rs(r.amount), r.loan ? rs(r.loan) : '-', nice(r.account), r.reversed ? 'Reversed' : 'Current', me.owner && !r.reversed ? reverse(r) : '-']), 'No salary or advance payments yet');
+        return table('Salary and advance payments', ['Time (PKT)', 'Month counted', 'Type', 'Amount', 'Loan installment', 'From', 'Status', ''], pays.map(r => [when(r.created_at), monthOf(r.created_at), nice(r.kind), rs(r.amount), r.loan ? rs(r.loan) : '-', paidFrom(r), r.reversed ? 'Reversed' : 'Current', me.owner && !r.reversed ? reverse(r) : '-']), 'No salary or advance payments yet');
       })(),
       el('button', {className: 'btn', textContent: 'Print salary slip', onclick: async () => {
         try {
@@ -707,6 +710,7 @@ function contacts() {
 }
 
 // Platform owner's list of businesses: nearest expiry first, with search and status filter.
+let licQ = '', licF = 'All';
 function licences() {
   const box = el('div', {className: 'space-y-3'});
   const left = x => Math.ceil((new Date(x.expires_at) - Date.now()) / 864e5);
@@ -716,21 +720,36 @@ function licences() {
     if (!reason) return;
     try { await api('account', {action: 'term', id: x.id, days, reason}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
   };
+  const act = async (title, body) => {
+    const reason = await ask(title, [], {reason: true});
+    if (!reason) return;
+    try { await api('account', {...body, reason}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
+  };
+  const fold = (title, lines) => el('details', {}, el('summary', {textContent: `${title} (${lines.length})`}), ...(lines.length ? lines : ['Nothing yet']).map(t => el('p', {textContent: t})));
   const card = x => {
+    const plan = el('select', {className: 'field', ariaLabel: `Plan for ${x.name}`}, ...['basic', 'growth', 'pro', 'enterprise'].map(v => el('option', {value: v, textContent: nice(v)})));
+    plan.value = x.plan === 'trial' ? 'basic' : x.plan;
     const days = el('input', {type: 'number', min: 1, max: 366, value: 30, className: 'field', ariaLabel: `Days to extend ${x.name}`});
     return el('div', {className: 'card space-y-2'}, el('h3', {textContent: x.name}),
       el('p', {textContent: x.emails || 'No owner email'}),
       el('p', {textContent: `${status(x)} · ${nice(x.plan)} · ${x.stations} of ${x.station_limit} stations · until ${when(x.expires_at)}`}),
       ...(left(x) > 0 && left(x) <= 7 ? [el('p', {className: 'short', textContent: `Warning: ${left(x)} day(s) left`})] : []),
       ...(x.platform_note ? [el('small', {textContent: x.platform_note})] : []),
+      el('p', {textContent: `Last owner login: ${x.last_login ? when(x.last_login) : 'not recorded yet'}`}),
+      el('div', {className: 'flex gap-2'}, plan, el('button', {type: 'button', className: 'btn-line', textContent: 'Change plan', onclick: () => act(`Change ${x.name} to ${nice(plan.value)}?`, {action: 'plan', id: x.id, plan: plan.value})}),
+        el('button', {type: 'button', className: 'btn-line', textContent: 'Add note', onclick: () => act(`Note for ${x.name}`, {action: 'note', id: x.id})})),
+      fold('Payment history', billing.payments.filter(p => p.org_id === x.id).map(p => `${when(p.created_at)}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`)),
+      fold('Audit log', (x.log || []).map(l => `${when(l.created_at)}: ${l.actor}: ${l.detail}`)),
       el('div', {className: 'flex gap-2'}, days, el('button', {type: 'button', className: 'btn', textContent: 'Extend', onclick: () => { const d = Number(days.value); if (Number.isInteger(d) && d >= 1 && d <= 366) term(x, d, `Extend ${d} days`, 'btn'); else show('Enter 1 to 366 days', true); }})),
       el('div', {className: 'grid grid-cols-2 gap-2'},
         el('button', {type: 'button', className: 'btn-line', textContent: 'Unlock + reset link', onclick: async () => { if (!await ask(`Unlock and send a reset link to ${x.name}?`, [])) return; api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true)); }}),
         el('button', {type: 'button', className: 'btn-bad', textContent: 'Suspend', onclick: () => term(x, 0, 'Suspend', 'btn-bad')})));
   };
-  const search = el('input', {type: 'search', className: 'field', placeholder: 'Search business or email', ariaLabel: 'Search licences', oninput: () => draw()});
+  const search = el('input', {type: 'search', className: 'field', placeholder: 'Search business or email', ariaLabel: 'Search licences', value: licQ, oninput: () => draw()});
   const filter = el('select', {className: 'field', ariaLabel: 'Filter by status', onchange: () => draw()}, ...['All', 'Trial', 'Active', 'Expired or suspended'].map(t => el('option', {value: t, textContent: t})));
+  filter.value = licF;
   function draw() {
+    licQ = search.value; licF = filter.value;
     const q = search.value.trim().toLowerCase();
     const hit = billing.orgs.filter(x => `${x.name} ${x.emails} ${x.plan}`.toLowerCase().includes(q) && (filter.value === 'All' || status(x) === filter.value)).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
     box.replaceChildren(...(hit.length ? hit.map(card) : [el('p', {className: 'card', textContent: 'No business matches'})]));
@@ -772,6 +791,7 @@ function render() {
 }
 let visit = 0, shown;
 const cache = {};
+let stationCopy = {};
 function audit() {
   const heads = ['Saved', 'Shift date', 'Shift', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
   const rows = report.audit.map(r => [when(r.created_at), dmy(r.shift_date), r.shift_type || '-', r.staff, byName(r.entered_by), byName(r.approved_by) || 'Posted directly', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
@@ -824,6 +844,7 @@ async function refresh() {
   ({data = data, billing = billing, queue = queue, report = report, ops = ops, cash = cash, hist = hist} = got);
   if (page === 'Reports') for (const t of ['customer', 'supplier']) report[t] = report.khata.filter(r => r.type === t);
   if (me.expired) show('Subscription expired: view only');
+  if (want.data === 'state?unit=' + u) stationCopy = {u, data};
   cache[u + page] = {data, billing, queue, report, ops, cash, hist};
   $('#view').inert = false;
   document.body.classList.remove('loading');
@@ -831,7 +852,8 @@ async function refresh() {
 }
 // P0-03: the old screen goes away at once and the skeleton names the business being loaded, so old data is never mistaken for the new one.
 const skeleton = label => $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: label, role: 'status'}),
-  ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
+  ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))),
+  el('div', {className: 'powered'}, el('img', {src: '/icon-192.png', alt: '', width: 40, height: 40}), el('span', {textContent: 'Powered by Umar Ali · 0316-8432329'})));
 const thisMonth = () => new Date().toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
 function go(p, push = true) {
   page = p; profile = 0;
@@ -840,8 +862,9 @@ function go(p, push = true) {
   $('#back')?.classList.toggle('hidden', depth < 1);
   const v = $('#view'), hit = p !== 'Reports' && cache[unit?.id + p]; // reports are never shown from cache
   bottomNav();
-  document.querySelectorAll('#nav button').forEach(b => (b.ariaCurrent = b.textContent.startsWith(p) ? 'page' : null));
+  document.querySelectorAll('#nav button').forEach(b => (b.ariaCurrent = b.textContent.replace(/ \(\d+\)$/, '') === p ? 'page' : null));
   if (hit) { ({data, billing, queue, report, ops, cash, hist} = hit); render(); }
+  else if (['Shift Wizard', 'Staff', 'Contacts'].includes(p) && unit && stationCopy.u === unit.id) { data = stationCopy.data; render(); }
   else skeleton(`Loading ${page}${unit ? ' for ' + unit.station + ': ' + KINDS[unit.kind][0] : ''}…`);
   v.inert = true; // the old screen stays visible but cannot be used until fresh data arrives
   document.body.classList.add('loading');
@@ -952,3 +975,13 @@ document.querySelectorAll('[data-auth]').forEach(b => (b.onclick = () => showAut
 document.querySelectorAll('[data-slide]').forEach(b => (b.onclick = () => { const t = document.querySelector('.feat-track'); t.scrollBy({left: Number(b.dataset.slide) * t.firstElementChild.offsetWidth, behavior: 'smooth'}); }));
 if (linkKind !== 'reset') { let tab; try { tab = localStorage.getItem('authTab'); } catch {} showAuth(tab || 'staffIn'); }
 if (location.hash === '#setup') { showAuth('signUp'); document.querySelector('.setup').classList.remove('hidden'); }
+
+// A new tab takes the sign-in from a tab that is already open (same site only; nothing is stored on disk).
+if ('BroadcastChannel' in window) {
+  const tabs = new BroadcastChannel('fuelpro');
+  tabs.onmessage = e => {
+    if (e.data === 'who') { if (token) tabs.postMessage({t: token}); }
+    else if (e.data?.t && !token) { token = e.data.t; enter().catch(() => { token = null; sessionStorage.removeItem('t'); $('#app').classList.add('hidden'); $('#bottom').classList.add('hidden'); $('#auth').classList.remove('hidden'); }); }
+  };
+  if (!token && !location.search && (!location.hash || fromHash())) tabs.postMessage('who');
+}

@@ -2,8 +2,10 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,9 +30,9 @@ func Oil(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := app.Guard(w, r, http.MethodGet); !ok {
 		return
 	}
-	key := os.Getenv("EIA_API_KEY")
+	key := strings.TrimSpace(os.Getenv("EIA_API_KEY"))
 	if key == "" {
-		app.Fail(w, 503, "oil prices are not set up yet")
+		app.Fail(w, 503, "EIA_API_KEY is missing on this deployment: add it for this environment in Vercel and redeploy")
 		return
 	}
 	oilCache.Lock()
@@ -42,7 +44,7 @@ func Oil(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Header.Set("X-Api-Key", key)
-		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		res, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
 		if err != nil {
 			app.Fail(w, 502, "oil price source is unavailable")
 			return
@@ -57,7 +59,11 @@ func Oil(w http.ResponseWriter, r *http.Request) {
 				} `json:"data"`
 			} `json:"response"`
 		}
-		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&body) != nil {
+		if res.StatusCode != 200 {
+			app.Fail(w, 502, fmt.Sprintf("EIA refused the request (HTTP %d): check the API key", res.StatusCode))
+			return
+		}
+		if json.NewDecoder(res.Body).Decode(&body) != nil {
 			app.Fail(w, 502, "oil price source is unavailable")
 			return
 		}

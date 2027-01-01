@@ -33,8 +33,8 @@ type acct struct {
 var plans = map[string]int{"basic": 1, "growth": 3, "pro": 5}
 
 const accountSQL = `SELECT json_build_object('org',(SELECT row_to_json(x) FROM (SELECT name,plan,station_limit,expires_at,expires_at<now() expired,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE id=$1) x),
- 'payments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,o.name,p.plan,p.txn_ref,p.status,p.created_at FROM payments p JOIN orgs o ON o.id=p.org_id WHERE p.org_id=$1 OR $2 ORDER BY p.id DESC LIMIT 100) x),
- 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT string_agg(email,', ' ORDER BY id) FROM owners WHERE org_id=o.id) emails,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE $2 ORDER BY id) x))`
+ 'payments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,p.org_id,o.name,p.plan,p.txn_ref,p.status,p.created_at FROM payments p JOIN orgs o ON o.id=p.org_id WHERE p.org_id=$1 OR $2 ORDER BY p.id DESC LIMIT 100) x),
+ 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT string_agg(email,', ' ORDER BY id) FROM owners WHERE org_id=o.id) emails,(SELECT count(*) FROM stations WHERE org_id=o.id) stations,(SELECT max(last_login) FROM owners WHERE org_id=o.id) last_login,(SELECT coalesce(json_agg(l),'[]') FROM (SELECT actor,detail,created_at FROM licence_log WHERE org_id=o.id ORDER BY id DESC LIMIT 20) l) log FROM orgs o WHERE $2 ORDER BY id) x))`
 
 // Account handles owner sign-up, sign-in, subscription and the platform console.
 func Account(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +98,7 @@ func Account(w http.ResponseWriter, r *http.Request) {
 	// P0-01: subscription administration is default-deny. Authority comes only from the
 	// server's PLATFORM_EMAILS list matched against the session's owner email; nothing in
 	// the request body (role, orgId, ownerId) can grant it.
-	if !platform && (q.Action == "term" || q.Action == "unlock" || q.Action == "decide") {
+	if !platform && (q.Action == "term" || q.Action == "plan" || q.Action == "note" || q.Action == "unlock" || q.Action == "decide") {
 		log.Printf("authorization: %s refused for org %d: platform owner only", q.Action, who.Org)
 		app.Fail(w, 403, "platform owner only")
 		return
@@ -117,6 +117,9 @@ func Account(w http.ResponseWriter, r *http.Request) {
 		if err := db.QueryRowContext(ctx, `UPDATE owners SET fails=0,locked_until=NULL WHERE org_id=$1 RETURNING email`, q.ID).Scan(&email); err != nil {
 			app.Fail(w, 422, "no owner found")
 			return
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO licence_log(org_id,actor,detail) VALUES($1,$2,'Unlocked')`, q.ID, who.Name); err != nil {
+			log.Println(err)
 		}
 		msg := "Unlocked. Email is not set up, so no link was sent."
 		if app.MailReady() {
@@ -152,14 +155,21 @@ func Account(w http.ResponseWriter, r *http.Request) {
 		res, err = db.ExecContext(ctx, `INSERT INTO payments(org_id,plan,txn_ref) VALUES($1,$2,$3)`, who.Org, q.Plan, q.Ref)
 	case q.Action == "term" && platform && len(q.Reason) >= 3 && q.Days >= 0 && q.Days <= 366:
 		// Days 0 suspends (read-only); otherwise the term is extended.
-		res, err = db.ExecContext(ctx, `UPDATE orgs SET expires_at=CASE WHEN $2=0 THEN now() ELSE greatest(expires_at,now())+make_interval(days=>$2) END,
-			platform_note=$3 WHERE id=$1`, q.ID, q.Days, who.Name+": "+q.Reason)
+		res, err = db.ExecContext(ctx, `WITH u AS (UPDATE orgs SET expires_at=CASE WHEN $2=0 THEN now() ELSE greatest(expires_at,now())+make_interval(days=>$2) END,
+			platform_note=$3 WHERE id=$1 RETURNING id)
+			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$4,CASE WHEN $2=0 THEN 'Suspended' ELSE 'Extended '||$2::text||' days' END||' ('||$3||')' FROM u`, q.ID, q.Days, who.Name+": "+q.Reason, who.Name)
+	case q.Action == "plan" && platform && len(q.Reason) >= 3 && (plans[q.Plan] > 0 || q.Plan == "enterprise"):
+		res, err = db.ExecContext(ctx, `WITH u AS (UPDATE orgs SET plan=$2::text,station_limit=CASE $2::text WHEN 'basic' THEN 1 WHEN 'growth' THEN 3 WHEN 'pro' THEN 5 ELSE 100 END WHERE id=$1 RETURNING id)
+			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$3,'Plan changed to '||$2::text||' ('||$4::text||')' FROM u`, q.ID, q.Plan, who.Name, q.Reason)
+	case q.Action == "note" && platform && len(q.Reason) >= 3:
+		res, err = db.ExecContext(ctx, `INSERT INTO licence_log(org_id,actor,detail) SELECT id,$2,'Note: '||$3::text FROM orgs WHERE id=$1`, q.ID, who.Name, q.Reason)
 	case q.Action == "decide" && platform:
 		// Status change and plan activation happen in one statement, once only.
-		res, err = db.ExecContext(ctx, `WITH p AS (UPDATE payments SET status=CASE WHEN $2 THEN 'approved' ELSE 'rejected' END,decided_at=now(),decided_by=$3 WHERE id=$1 AND status='pending' RETURNING org_id,plan)
-			UPDATE orgs o SET plan=CASE WHEN $2 THEN p.plan ELSE o.plan END,
+		res, err = db.ExecContext(ctx, `WITH p AS (UPDATE payments SET status=CASE WHEN $2 THEN 'approved' ELSE 'rejected' END,decided_at=now(),decided_by=$3 WHERE id=$1 AND status='pending' RETURNING org_id,plan),
+			u AS (UPDATE orgs o SET plan=CASE WHEN $2 THEN p.plan ELSE o.plan END,
 			station_limit=CASE WHEN NOT $2 THEN o.station_limit WHEN p.plan='pro' THEN 5 WHEN p.plan='growth' THEN 3 ELSE 1 END,
-			expires_at=CASE WHEN $2 THEN greatest(o.expires_at,now())+interval '30 days' ELSE o.expires_at END FROM p WHERE o.id=p.org_id`, q.ID, q.Approve, who.Name)
+			expires_at=CASE WHEN $2 THEN greatest(o.expires_at,now())+interval '30 days' ELSE o.expires_at END FROM p WHERE o.id=p.org_id RETURNING o.id)
+			INSERT INTO licence_log(org_id,actor,detail) SELECT id,$3,CASE WHEN $2 THEN 'Payment approved' ELSE 'Payment rejected' END FROM u`, q.ID, q.Approve, who.Name)
 	default:
 		app.Fail(w, 422, "invalid request")
 		return

@@ -154,3 +154,6 @@ No new migration. For world oil prices, get a free key at eia.gov/opendata and a
 
 ## Upgrade to v40
 Back up, run `db/016_salary_account.sql` (after 015) FIRST, then deploy.
+
+## Upgrade to v43
+Back up, run `db/017_licence.sql` (after 016) FIRST, then deploy.

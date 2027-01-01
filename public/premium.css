@@ -120,3 +120,12 @@ button.sm{min-height:34px;padding:0 12px;font-size:13px;font-weight:600}
 #bar i{display:block;height:3px;background:linear-gradient(90deg,transparent,var(--o1),var(--o2),transparent) 0 0/50% 100% no-repeat;animation:slide 1s linear infinite}
 #bar span:not(:empty){display:inline-block;margin-top:6px;padding:6px 12px;border-radius:99px;background:#0a1428;color:#fff;font-size:13px}
 @keyframes slide{from{background-position:-100% 0}to{background-position:200% 0}}
+.powered{display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px;font-weight:600}
+
+.auth-form.hidden{display:none!important}
+#view svg[role=img]{display:block;max-width:560px;height:auto;margin:0 auto}
+aside.top>#back{display:inline-block;margin-right:10px}aside.top>#back.hidden{display:none}
+aside.top>b{display:inline-block;margin-right:8px}
+.btn,.btn-line,.btn-bad{white-space:nowrap}
+.card input[type=number][aria-label^="Days"]{max-width:110px}
+@media (min-width:768px){.toast{top:auto;bottom:16px;left:auto;right:16px;margin:0}}
