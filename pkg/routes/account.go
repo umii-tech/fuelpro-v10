@@ -34,7 +34,7 @@ var plans = map[string]int{"basic": 1, "growth": 3, "pro": 5}
 
 const accountSQL = `SELECT json_build_object('org',(SELECT row_to_json(x) FROM (SELECT name,plan,station_limit,expires_at,expires_at<now() expired,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE id=$1) x),
  'payments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.id,o.name,p.plan,p.txn_ref,p.status,p.created_at FROM payments p JOIN orgs o ON o.id=p.org_id WHERE p.org_id=$1 OR $2 ORDER BY p.id DESC LIMIT 100) x),
- 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE $2 ORDER BY id) x))`
+ 'orgs',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,plan,station_limit,expires_at,platform_note,(SELECT string_agg(email,', ' ORDER BY id) FROM owners WHERE org_id=o.id) emails,(SELECT count(*) FROM stations WHERE org_id=o.id) stations FROM orgs o WHERE $2 ORDER BY id) x))`
 
 // Account handles owner sign-up, sign-in, subscription and the platform console.
 func Account(w http.ResponseWriter, r *http.Request) {

@@ -36,6 +36,7 @@ type req struct {
 	Pin     string `json:"pin"`
 	Reason  string `json:"reason"`
 	Account string `json:"account"`
+	Sub     int64  `json:"sub"`
 	Role    string `json:"role"`
 	Active  bool   `json:"active"`
 }
@@ -242,6 +243,12 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		app.Internal(w, err)
 		return
 	}
+	if q.Action == "pay" || q.Action == "loan" {
+		if _, err = tx.ExecContext(r.Context(), `SELECT set_config('app.sub',$1,true)`, strconv.FormatInt(q.Sub, 10)); err != nil {
+			app.Internal(w, err)
+			return
+		}
+	}
 	// P0-02: a retried request (same reference) is answered as already saved and never posted twice.
 	if q.Action == "pay" || q.Action == "loan" {
 		res, e := tx.ExecContext(r.Context(), `INSERT INTO ops(id) VALUES($1) ON CONFLICT DO NOTHING`, q.ID)
@@ -276,9 +283,9 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 	if q.Action == "undopay" {
 		// Reverse one salary or advance payment exactly once: cash and expense are put back, an installment returns to the loan.
 		var kind, account string
-		var amount, loan int64
-		e := tx.QueryRowContext(r.Context(), `UPDATE payroll SET reversed_at=now(),reversed_by=$3 WHERE id=$1 AND staff_id=$2 AND unit_id=$4 AND reversed_at IS NULL RETURNING kind,amount,loan,account`,
-			q.Item, q.Party, who.Name, q.Unit).Scan(&kind, &amount, &loan, &account)
+		var amount, loan, sub int64
+		e := tx.QueryRowContext(r.Context(), `UPDATE payroll SET reversed_at=now(),reversed_by=$3 WHERE id=$1 AND staff_id=$2 AND unit_id=$4 AND reversed_at IS NULL RETURNING kind,amount,loan,account,coalesce(sub_id,0)`,
+			q.Item, q.Party, who.Name, q.Unit).Scan(&kind, &amount, &loan, &account, &sub)
 		if e == sql.ErrNoRows {
 			out["already"] = "true"
 			if err = tx.Commit(); err != nil {
@@ -289,6 +296,11 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if e != nil {
+			app.Internal(w, e)
+			return
+		}
+		// The money goes back to the same named account it was paid from.
+		if _, e = tx.ExecContext(r.Context(), `SELECT set_config('app.sub',$1,true)`, strconv.FormatInt(sub, 10)); e != nil {
 			app.Internal(w, e)
 			return
 		}

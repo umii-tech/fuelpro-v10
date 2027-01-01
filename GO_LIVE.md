@@ -151,3 +151,6 @@ Back up, run `db/015_contacts.sql` FIRST, then deploy. The new code reads the em
 
 ## v38
 No new migration. For world oil prices, get a free key at eia.gov/opendata and add `EIA_API_KEY` in Vercel environment variables, then redeploy.
+
+## Upgrade to v40
+Back up, run `db/016_salary_account.sql` (after 015) FIRST, then deploy.

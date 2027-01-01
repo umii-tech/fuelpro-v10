@@ -39,7 +39,7 @@ const standing = (p, type) => !p ? 'Settled' : p > 0 ? (type === 'customer' ? 'U
 // 11. Plan prices live in one place only.
 const PLANS = [['basic', 'Basic', 1999, 1], ['growth', 'Growth', 4499, 3], ['pro', 'Pro', 7499, 5]];
 // 20. Every screen has a URL, so the phone's Back button and the in-app Back arrow work.
-const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Contacts: 'contacts', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', Settings: 'settings', 'My record': 'record'};
+const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Contacts: 'contacts', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', 'Licence Manager': 'licence', Settings: 'settings', 'My record': 'record'};
 const fromHash = () => Object.keys(ROUTES).find(k => ROUTES[k] === location.hash.slice(1)) || null;
 const pill = t => el('span', {className: 'pill pill-' + t, textContent: t});
 const litres = i => (i.lines || []).reduce((t, l) => t + l.closing - l.opening - l.test, 0);
@@ -368,13 +368,8 @@ const pages = {
     return [
       list('Payment requests', billing.payments.map(p => el('div', {}, el('p', {textContent: `${p.name}: ${nice(p.plan)}, ${p.txn_ref}, ${nice(p.status)}`}),
         ...(me.platform && p.status === 'pending' ? [el('button', {className: 'btn mr-2', textContent: 'Approve', onclick: decide(p.id, true)}), el('button', {className: 'btn', textContent: 'Reject', onclick: decide(p.id, false)})] : [])))),
-      ...(me.platform ? billing.orgs.map(x => list(x.name, [`${x.plan}: ${x.stations} of ${x.station_limit} stations`, `Valid until ${when(x.expires_at)}`, x.platform_note || '',
-        el('button', {className: 'btn', textContent: 'Unlock + send reset link', onclick: () => api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true))}),
-        el('div', {className: 'grid grid-cols-2 gap-2'}, ...[['Extend 30 days', 30, 'btn'], ['Suspend', 0, 'btn-bad']].map(([label, days, tone]) => el('button', {className: tone, textContent: label, onclick: async () => {
-          const reason = await ask(`${label}: ${x.name}?`, [], {label, tone, reason: true});
-          if (!reason) return;
-          try { await api('account', {action: 'term', id: x.id, days, reason}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
-        }})))])) : [])];
+      licences(),
+    ];
   },
   Approvals: () => queue.length ? queue.map(s => {
     const i = s.input, name = id => data.parties.find(p => p.id === id)?.name || id;
@@ -409,7 +404,8 @@ const pages = {
       await post({action, party: Number(v.party || 0), from, from_id, to, to_id, head: v.head || '', reason: v.reason || '', amount: n(v.amount, 100)});
     }));
     const who = t => select('party', t, of(t));
-    return [stats(acc.map(a => [a.name, rs(cash.balances[a.id] || 0)])),
+    const balanceOf = v => { const [k, id] = split(v); return id ? cash.accounts.find(a => a.id === id)?.balance || 0 : k === 'bank' || k === 'digital' ? general(k) : cash.balances[k] || 0; };
+    return [stats(acc.map(a => [a.name, rs(balanceOf(a.id))])),
       act('Transfer between accounts', 'transfer', [select('from', 'From', acc), select('to', 'To', acc), input('reason', 'Reason', 'text')]),
       act('Pay supplier', 'pay', [who('supplier'), select('from', 'Paid from', acc)]),
       act('Receive from customer', 'receive', [who('customer'), select('to', 'Received in', acc)]),
@@ -593,13 +589,15 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
     // The response covers the whole business: show only this person's entries.
     const loans = data.loans.filter(l => l.staff_id === p.id), pays = (data.payroll || []).filter(r => r.staff_id === p.id);
     const monthOf = d => new Date(d).toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
-    const accounts = ['cash', 'bank', 'digital', 'safe'].map(x => ({id: x, name: x}));
+    // "bank" is the general balance, "bank:3" a named account.
+    const accounts = [...['cash', 'bank', 'digital', 'safe'].map(x => ({id: x, name: x === 'bank' || x === 'digital' ? `${nice(x)} (general)` : nice(x)})), ...(data.accounts || []).map(a => ({id: `${a.type}:${a.id}`, name: `${a.name} (${nice(a.type)})`}))];
+    const from = v => { const [account, sub] = v.split(':'); return {account, sub: Number(sub || 0)}; };
     const edit = form('Edit profile', [...staffFields(p), input('reason', 'Reason, needed if PIN changes', 'text', false), select('active', 'Account', [{id: '1', name: 'Active'}, {id: '0', name: 'Disabled'}], p.active ? '1' : '0')], v => saveStaff(v, {party: p.id, active: v.active === '1'}), 'Save changes');
     salaryWarn(edit);
     // 16. Loans: the owner gives a loan, salary installments repay it, the balance shows here.
     const paid = form('Pay salary or advance', [select('type', 'Type', [{id: 'salary', name: 'Salary'}, {id: 'advance', name: 'Advance'}]), input('amount', `Amount (Rs., remaining salary ${rs(p.remaining)})`),
       input('loan', 'Loan installment to cut from this salary (Rs.)', 'number', false), select('account', 'Paid from', accounts, 'cash')], async v => {
-      const r = await manage({action: 'pay', account: v.account, party: p.id, type: v.type, amount: n(v.amount, 100), loan: n(v.loan, 100), id: payId}); // a retried request carries the same reference
+      const r = await manage({action: 'pay', ...from(v.account), party: p.id, type: v.type, amount: n(v.amount, 100), loan: n(v.loan, 100), id: payId}); // a retried request carries the same reference
       payId = crypto.randomUUID();
       return r.already ? 'This payment was already saved earlier' : n(v.loan, 100) > 0 ? `Paid. Cash out ${rs(n(v.amount, 100) - n(v.loan, 100))}, loan installment ${rs(n(v.loan, 100))}` : 'Paid';
     }, 'Pay');
@@ -609,7 +607,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
         ['Loan given', rs(p.loan_given), () => [['Date', 'By', 'Amount', 'Note'], loans.filter(l => l.kind === 'loan').map(l => [when(l.created_at), byName(l.actor), rs(l.amount), l.note])]]]),
       paid,
       ...(me.owner ? [form('Give a staff loan', [input('amount', 'Loan amount (Rs.)'), input('reason', 'Purpose', 'text'), select('account', 'Paid from', accounts, 'cash')],
-        async v => { const r = await manage({action: 'loan', party: p.id, amount: n(v.amount, 100), reason: v.reason, account: v.account, id: payId}); payId = crypto.randomUUID(); return r.already ? 'This loan was already recorded' : 'Loan recorded'; }, 'Give loan')] : []),
+        async v => { const r = await manage({action: 'loan', party: p.id, amount: n(v.amount, 100), reason: v.reason, ...from(v.account), id: payId}); payId = crypto.randomUUID(); return r.already ? 'This loan was already recorded' : 'Loan recorded'; }, 'Give loan')] : []),
       (() => { // the owner may reverse a payment; it is posted back exactly once
         const reverse = r => {
           const b = el('button', {className: 'btn-bad sm', textContent: 'Reverse'});
@@ -708,6 +706,39 @@ function contacts() {
     }}), box];
 }
 
+// Platform owner's list of businesses: nearest expiry first, with search and status filter.
+function licences() {
+  const box = el('div', {className: 'space-y-3'});
+  const left = x => Math.ceil((new Date(x.expires_at) - Date.now()) / 864e5);
+  const status = x => left(x) <= 0 ? 'Expired or suspended' : x.plan === 'trial' ? 'Trial' : 'Active';
+  const term = async (x, days, label, tone) => {
+    const reason = await ask(`${label}: ${x.name}?`, [], {label, tone, reason: true});
+    if (!reason) return;
+    try { await api('account', {action: 'term', id: x.id, days, reason}); await refresh(); show('Saved'); } catch (e) { show(e.message, true); }
+  };
+  const card = x => {
+    const days = el('input', {type: 'number', min: 1, max: 366, value: 30, className: 'field', ariaLabel: `Days to extend ${x.name}`});
+    return el('div', {className: 'card space-y-2'}, el('h3', {textContent: x.name}),
+      el('p', {textContent: x.emails || 'No owner email'}),
+      el('p', {textContent: `${status(x)} · ${nice(x.plan)} · ${x.stations} of ${x.station_limit} stations · until ${when(x.expires_at)}`}),
+      ...(left(x) > 0 && left(x) <= 7 ? [el('p', {className: 'short', textContent: `Warning: ${left(x)} day(s) left`})] : []),
+      ...(x.platform_note ? [el('small', {textContent: x.platform_note})] : []),
+      el('div', {className: 'flex gap-2'}, days, el('button', {type: 'button', className: 'btn', textContent: 'Extend', onclick: () => { const d = Number(days.value); if (Number.isInteger(d) && d >= 1 && d <= 366) term(x, d, `Extend ${d} days`, 'btn'); else show('Enter 1 to 366 days', true); }})),
+      el('div', {className: 'grid grid-cols-2 gap-2'},
+        el('button', {type: 'button', className: 'btn-line', textContent: 'Unlock + reset link', onclick: async () => { if (!await ask(`Unlock and send a reset link to ${x.name}?`, [])) return; api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true)); }}),
+        el('button', {type: 'button', className: 'btn-bad', textContent: 'Suspend', onclick: () => term(x, 0, 'Suspend', 'btn-bad')})));
+  };
+  const search = el('input', {type: 'search', className: 'field', placeholder: 'Search business or email', ariaLabel: 'Search licences', oninput: () => draw()});
+  const filter = el('select', {className: 'field', ariaLabel: 'Filter by status', onchange: () => draw()}, ...['All', 'Trial', 'Active', 'Expired or suspended'].map(t => el('option', {value: t, textContent: t})));
+  function draw() {
+    const q = search.value.trim().toLowerCase();
+    const hit = billing.orgs.filter(x => `${x.name} ${x.emails} ${x.plan}`.toLowerCase().includes(q) && (filter.value === 'All' || status(x) === filter.value)).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
+    box.replaceChildren(...(hit.length ? hit.map(card) : [el('p', {className: 'card', textContent: 'No business matches'})]));
+  }
+  draw();
+  return el('div', {className: 'space-y-3'}, search, filter, box);
+}
+
 function party(type) {
   const label = type === 'customer' ? 'Customers' : 'Suppliers';
   const p = of(type).find(x => x.id === profile);
@@ -737,13 +768,13 @@ function render() {
   $('#nav').replaceChildren(...navList(go));
   bottomNav();
   $('#view').classList.toggle('enter', page !== shown); shown = page; // animate only on page change
-  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: ['Subscription', 'Licence Manager'].includes(page) ? 'Subscription' : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
+  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}), ...pages[page]());
 }
 let visit = 0, shown;
 const cache = {};
 function audit() {
   const heads = ['Saved', 'Shift date', 'Shift', 'Salesman', 'Entered by', 'Approved by', 'Sales', 'Variance', 'Reversed by', 'Reason'];
-  const rows = report.audit.map(r => [when(r.created_at), dmy(r.shift_date), r.shift_type || '-', r.staff, byName(r.entered_by), byName(r.approved_by) || 'Not approved', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
+  const rows = report.audit.map(r => [when(r.created_at), dmy(r.shift_date), r.shift_type || '-', r.staff, byName(r.entered_by), byName(r.approved_by) || 'Posted directly', r.sales, r.variance, r.reversed_by || '-', (r.reason || '-').replace('Shift reversed: ', '')]);
   const view = rows.map(r => r.map((c, i) => i === 6 ? rs(c) : i === 7 ? vr(c) : c));
   return el('div', {className: 'space-y-2'}, table('Shift audit', heads, view, 'No shifts in this range',
     el('button', {className: 'btn-line', textContent: 'Export shift audit CSV', onclick: () => saveCsv('shift-audit.csv', heads, rows.map(r => r.map((c, i) => i === 6 || i === 7 ? c / 100 : c)))})));
