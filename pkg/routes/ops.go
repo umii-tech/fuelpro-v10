@@ -64,6 +64,16 @@ func Ops(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback()
 		var amount int64
+		// A named account for this sale; a return goes back to the account the sale was paid into.
+		if q.Action == "sale" {
+			_, err = tx.ExecContext(ctx, `SELECT set_config('app.sub',$1,true)`, strconv.FormatInt(q.Sale.Sub, 10))
+		} else {
+			_, err = tx.ExecContext(ctx, `SELECT set_config('app.sub',coalesce((SELECT sub_id::text FROM sales WHERE id=$1 AND unit_id=$2),''),true)`, q.Ref, q.Unit)
+		}
+		if err != nil {
+			app.Internal(w, err)
+			return
+		}
 		if q.Action == "sale" {
 			amount, err = app.Sell(ctx, tx, q.Unit, q.Sale, who.Name, who.Manages(q.Unit))
 		} else {

@@ -129,3 +129,4 @@ aside.top>b{display:inline-block;margin-right:8px}
 .btn,.btn-line,.btn-bad{white-space:nowrap}
 .card input[type=number][aria-label^="Days"]{max-width:110px}
 @media (min-width:768px){.toast{top:auto;bottom:16px;left:auto;right:16px;margin:0}}
+body[data-readonly] #view::before{content:"Subscription expired or suspended: view only. Your data is safe.";display:block;padding:12px 16px;border-radius:14px;background:#78350f;color:#fff;font-weight:700}

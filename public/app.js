@@ -78,7 +78,7 @@ function busy(step) {
 async function api(path, body) {
   const quiet = path.startsWith('notify') || path === 'oil';
   if (!quiet) busy(1);
-  try { return await request(path, body); } finally { if (!quiet) busy(-1); }
+  try { const out = await request(path, body); if (body && token) setTimeout(checkNotices, 500); return out; } finally { if (!quiet) busy(-1); }
 }
 let oil, urdu = false;
 function oilCard() {
@@ -440,11 +440,11 @@ const pages = {
     const total = el('p', {className: 'font-bold', role: 'status'});
     const add = () => box.append(el('div', {className: 'grid grid-cols-2 gap-2 pos'}, select('', 'Product', data.items, '', false), input('', 'Quantity', 'number', false), el('small', {className: 'col-span-2', role: 'status'})));
     add();
-    const paid = select('account', 'Paid into', ['cash', 'digital', 'bank'].map(x => ({id: x, name: x})), 'cash');
+    const paid = select('account', 'Paid into', [...['cash', 'digital', 'bank'].map(x => ({id: x, name: x === 'cash' ? 'Cash' : `${nice(x)} (general)`})), ...(data.accounts || []).map(a => ({id: `${a.type}:${a.id}`, name: `${a.name} (${nice(a.type)})`}))], 'cash');
     const sale = form('Counter sale', [box, el('button', {type: 'button', className: 'btn-add', textContent: 'Add product', onclick: add}), total, input('discount', 'Discount (Rs.)', 'number', false),
       select('customer', 'Udhaar customer (empty if paid now)', of('customer'), '', false), paid], async (v, f) => {
       const items = [...f.querySelectorAll('.pos')].map(r => ({item_id: Number(r.querySelector('select').value), qty: n(r.querySelector('input').value, 1000)})).filter(x => x.item_id || x.qty);
-      const r = await manageOps({action: 'sale', sale: {id: saleId, customer: Number(v.customer || 0), account: v.account, discount: n(v.discount, 100), items}});
+      const r = await manageOps({action: 'sale', sale: {id: saleId, customer: Number(v.customer || 0), account: v.account.split(':')[0], sub: Number(v.account.split(':')[1] || 0), discount: n(v.discount, 100), items}});
       saleId = crypto.randomUUID();
       return `Sale saved: ${rs(r.amount)}`;
     }, 'Complete sale');
@@ -714,7 +714,7 @@ let licQ = '', licF = 'All';
 function licences() {
   const box = el('div', {className: 'space-y-3'});
   const left = x => Math.ceil((new Date(x.expires_at) - Date.now()) / 864e5);
-  const status = x => left(x) <= 0 ? 'Expired or suspended' : x.plan === 'trial' ? 'Trial' : 'Active';
+  const status = x => x.suspended ? 'Suspended' : left(x) <= 0 ? 'Expired' : x.plan === 'trial' ? 'Trial' : 'Active';
   const term = async (x, days, label, tone) => {
     const reason = await ask(`${label}: ${x.name}?`, [], {label, tone, reason: true});
     if (!reason) return;
@@ -727,14 +727,14 @@ function licences() {
   };
   const fold = (title, lines) => el('details', {}, el('summary', {textContent: `${title} (${lines.length})`}), ...(lines.length ? lines : ['Nothing yet']).map(t => el('p', {textContent: t})));
   const card = x => {
-    const plan = el('select', {className: 'field', ariaLabel: `Plan for ${x.name}`}, ...['basic', 'growth', 'pro', 'enterprise'].map(v => el('option', {value: v, textContent: nice(v)})));
-    plan.value = x.plan === 'trial' ? 'basic' : x.plan;
+    const plan = el('select', {className: 'field', ariaLabel: `Plan for ${x.name}`}, ...['trial', 'basic', 'growth', 'pro', 'enterprise'].map(v => el('option', {value: v, textContent: nice(v)})));
+    plan.value = x.plan;
     const days = el('input', {type: 'number', min: 1, max: 366, value: 30, className: 'field', ariaLabel: `Days to extend ${x.name}`});
     return el('div', {className: 'card space-y-2'}, el('h3', {textContent: x.name}),
       el('p', {textContent: x.emails || 'No owner email'}),
       el('p', {textContent: `${status(x)} · ${nice(x.plan)} · ${x.stations} of ${x.station_limit} stations · until ${when(x.expires_at)}`}),
       ...(left(x) > 0 && left(x) <= 7 ? [el('p', {className: 'short', textContent: `Warning: ${left(x)} day(s) left`})] : []),
-      ...(x.platform_note ? [el('small', {textContent: x.platform_note})] : []),
+      ...(x.log?.length ? [el('small', {textContent: `Latest: ${x.log[0].detail}`})] : []),
       el('p', {textContent: `Last owner login: ${x.last_login ? when(x.last_login) : 'not recorded yet'}`}),
       el('div', {className: 'flex gap-2'}, plan, el('button', {type: 'button', className: 'btn-line', textContent: 'Change plan', onclick: () => act(`Change ${x.name} to ${nice(plan.value)}?`, {action: 'plan', id: x.id, plan: plan.value})}),
         el('button', {type: 'button', className: 'btn-line', textContent: 'Add note', onclick: () => act(`Note for ${x.name}`, {action: 'note', id: x.id})})),
@@ -743,10 +743,12 @@ function licences() {
       el('div', {className: 'flex gap-2'}, days, el('button', {type: 'button', className: 'btn', textContent: 'Extend', onclick: () => { const d = Number(days.value); if (Number.isInteger(d) && d >= 1 && d <= 366) term(x, d, `Extend ${d} days`, 'btn'); else show('Enter 1 to 366 days', true); }})),
       el('div', {className: 'grid grid-cols-2 gap-2'},
         el('button', {type: 'button', className: 'btn-line', textContent: 'Unlock + reset link', onclick: async () => { if (!await ask(`Unlock and send a reset link to ${x.name}?`, [])) return; api('account', {action: 'unlock', id: x.id}).then(r => show(r.message)).catch(e => show(e.message, true)); }}),
-        el('button', {type: 'button', className: 'btn-bad', textContent: 'Suspend', onclick: () => term(x, 0, 'Suspend', 'btn-bad')})));
+        x.suspended
+          ? el('button', {type: 'button', className: 'btn', textContent: 'Unsuspend', onclick: () => act(`Unsuspend ${x.name}?`, {action: 'unsuspend', id: x.id})})
+          : el('button', {type: 'button', className: 'btn-bad', textContent: 'Suspend', onclick: () => term(x, 0, 'Suspend', 'btn-bad')})));
   };
   const search = el('input', {type: 'search', className: 'field', placeholder: 'Search business or email', ariaLabel: 'Search licences', value: licQ, oninput: () => draw()});
-  const filter = el('select', {className: 'field', ariaLabel: 'Filter by status', onchange: () => draw()}, ...['All', 'Trial', 'Active', 'Expired or suspended'].map(t => el('option', {value: t, textContent: t})));
+  const filter = el('select', {className: 'field', ariaLabel: 'Filter by status', onchange: () => draw()}, ...['All', 'Trial', 'Active', 'Expired', 'Suspended'].map(t => el('option', {value: t, textContent: t})));
   filter.value = licF;
   function draw() {
     licQ = search.value; licF = filter.value;
@@ -825,6 +827,7 @@ async function refresh() {
   if (!names().includes(page)) page = names().includes('Dashboard') ? 'Dashboard' : names()[0];
   if (page === 'POS' && unit.kind !== 'lube') page = names().includes('Dashboard') ? 'Dashboard' : names()[0];
   if (ROUTES[page]) history.replaceState({p: page}, '', '#' + ROUTES[page]); // the URL always names the screen shown
+  if (me.expired) document.body.dataset.readonly = '1'; else delete document.body.dataset.readonly;
   const asked = page; // after the fallback above, or the first load never renders
   // Fetch in parallel and assign only if this is still the current screen.
   const u = unit?.id, want = {};
@@ -864,7 +867,7 @@ function go(p, push = true) {
   bottomNav();
   document.querySelectorAll('#nav button').forEach(b => (b.ariaCurrent = b.textContent.replace(/ \(\d+\)$/, '') === p ? 'page' : null));
   if (hit) { ({data, billing, queue, report, ops, cash, hist} = hit); render(); }
-  else if (['Shift Wizard', 'Staff', 'Contacts'].includes(p) && unit && stationCopy.u === unit.id) { data = stationCopy.data; render(); }
+  else if (['Dashboard', 'Shift Wizard', 'Stock', 'Staff', 'Contacts', 'Settings'].includes(p) && unit && stationCopy.u === unit.id) { data = stationCopy.data; try { render(); } catch { skeleton(`Loading ${page}`); } }
   else skeleton(`Loading ${page}${unit ? ' for ' + unit.station + ': ' + KINDS[unit.kind][0] : ''}…`);
   v.inert = true; // the old screen stays visible but cannot be used until fresh data arrives
   document.body.classList.add('loading');

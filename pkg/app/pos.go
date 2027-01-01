@@ -9,7 +9,8 @@ import (
 
 type POS struct {
 	ID       string `json:"id"`
-	Customer int64  `json:"customer"` // 0 = paid now
+	Customer int64  `json:"customer"`
+	Sub      int64  `json:"sub"` // 0 = paid now
 	Account  string `json:"account"`
 	Discount int64  `json:"discount"`
 	Items    []Sale `json:"items"`

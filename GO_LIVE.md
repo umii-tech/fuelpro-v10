@@ -157,3 +157,9 @@ Back up, run `db/016_salary_account.sql` (after 015) FIRST, then deploy.
 
 ## Upgrade to v43
 Back up, run `db/017_licence.sql` (after 016) FIRST, then deploy.
+
+## Upgrade to v44
+Back up, run `db/018_suspend.sql` (after 017) FIRST, then deploy.
+
+## Upgrade to v45
+Back up, run `db/019_pos_account.sql` (after 018) FIRST, then deploy.
