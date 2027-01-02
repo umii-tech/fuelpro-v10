@@ -98,11 +98,26 @@ function oilCard() {
   else api('oil').then(rows => { oil = rows; draw(); }).catch(e => box.replaceChildren(el('p', {textContent: 'World oil prices: ' + e.message})));
   return box;
 }
+const pause = ms => new Promise(done => setTimeout(done, ms));
+// The save is already on the server. A failed screen update must not look like a failed save.
+async function refreshAfterSave(done) {
+  let last;
+  for (const wait of [0, 2000]) {
+    if (wait) await pause(wait);
+    try { await refresh(); show(done); return true; } catch (e) { last = e; }
+  }
+  document.body.classList.remove('loading');
+  show(`${done}. Do not enter it again. The screen could not update: ${last.message}`, true, () => refreshAfterSave(done));
+  return false;
+}
 async function request(path, body, extra) {
   const send = () => fetch('/api/' + path, {signal: AbortSignal.timeout(15000), method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || '', ...extra}, body: body && JSON.stringify(body)});
+  const reading = !body || body.action === 'list'; // a read changes nothing, so it is safe to ask twice
   let r;
-  try { r = await send(); } catch (e) { throw Object.assign(Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'request timed out, check your signal' : 'could not reach the server, check your signal'), {net: true}); }
-  if (!body && r.status >= 500) r = await send();
+  try {
+    try { r = await send(); } catch (e) { if (!reading) throw e; await pause(800); r = await send(); }
+    if (reading && r.status >= 500) { await pause(800); r = await send(); }
+  } catch (e) { throw Object.assign(Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'request timed out, check your signal' : 'could not reach the server, check your signal'), {net: true}); }
   const d = await r.json().catch(() => ({}));
   // 46. A 402 means the business is read-only (expired or suspended). The server says which,
   // and the screen reacts at once: banner on, every Save off, until a later call clears it.
@@ -163,9 +178,8 @@ function form(title, fields, save, press = 'Save') {
     catch (err) { fail(f, err.message); button.disabled = false; button.classList.remove('busy'); return; }
     if (note?.queued) { render(); show('Phone mein save ho gayi. Abhi server par NAHI gayi.'); return; }
     // 46. One refresh (the business list and the screen arrive in the same parallel round, see refresh()).
-    try { await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
-    catch (err) { show(`Saved${typeof note === 'string' ? ': ' + note : ''}, but the screen could not refresh: ${err.message}`, true); }
-    if (f.isConnected) { button.disabled = false; button.classList.remove('busy'); }
+    const updated = await refreshAfterSave(typeof note === 'string' ? note : 'Saved');
+    if (updated && f.isConnected) { button.disabled = false; button.classList.remove('busy'); } // not updated: the filled form stays locked, so it cannot be sent twice
   };
   return f;
 }
@@ -232,7 +246,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.9', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.11', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -704,7 +718,7 @@ const pages = {
         ...(x.reversed ? [] : [el('button', {className: 'shift-reverse', textContent: 'Reverse shift', onclick: async () => {
           const reason = await ask('Reverse this shift?', [`${x.staff}, ${when(x.created_at)}`, `Sale ${rs(x.sales)}`, `Counted ${rs(x.counted)}`, `Variance ${rs(x.variance)}`], {label: 'Reverse shift', tone: 'btn-bad', reason: true});
           if (!reason) return;
-          try { await api('reverse', {unit: unit.id, id: x.id, reason}); await refresh(); show('Shift reversed'); } catch (e) { show(e.message, true); }
+          try { await api('reverse', {unit: unit.id, id: x.id, reason}); await refreshAfterSave('Shift reversed'); } catch (e) { show(e.message, true); }
         }})])))),
 stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(hist.spent)], [hist.gross >= hist.spent ? 'Net profit' : 'Net loss', rs(hist.gross - hist.spent)], ['Sales without cost', String(hist.uncosted)], ['Rate gain or loss, listed changes', rs(sum(hist.rates.map(h => ({v: (h.stock || 0) * (h.new_price - h.old_price) / 1000})), 'v'))]]),
       el('div', {className: 'card'}, pick, statement),
@@ -746,7 +760,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
           const b = el('button', {className: 'btn-bad sm', textContent: 'Reverse'});
           b.onclick = async () => {
             if (!await ask(`Reverse this ${nice(r.kind.toLowerCase())} payment?`, [`${staffName(r.staff_id)}: ${nice(r.kind.toLowerCase())} ${rs(r.amount)}${r.loan ? ', loan installment ' + rs(r.loan) : ''}`, `The money goes back to ${paidFrom(r)} and the salary is restored, exactly once.`], {label: 'Reverse payment', tone: 'btn-bad'})) return;
-            try { await manage({action: 'undopay', party: r.staff_id, item: r.id}); await refresh(); show('Payment reversed'); } catch (e) { show(e.message, true); }
+            try { await manage({action: 'undopay', party: r.staff_id, item: r.id}); await refreshAfterSave('Payment reversed'); } catch (e) { show(e.message, true); }
           };
           return b;
         };
@@ -938,6 +952,7 @@ function render() {
   hideBoot();
   $('#nav').replaceChildren(...navList(go));
   bottomNav();
+  const open = page === shown ? [...$('#view').querySelectorAll(':scope > details[open] > summary')].map(x => x.textContent) : [];
   $('#view').classList.toggle('enter', page !== shown); shown = page; // animate only on page change
   const kids = pages[page]();
   // 46. The subscription page must stay usable while read-only (that is where a payment request
@@ -945,6 +960,7 @@ function render() {
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}),
     ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...(unit && unit.kind !== 'lube' && ['Dashboard', 'Shift Wizard'].includes(page) ? [rateCard()] : []), ...kids); // the heading first, then the banner
+  for (const x of $('#view').querySelectorAll(':scope > details > summary')) if (open.includes(x.textContent)) x.parentElement.open = true;
   if (me.readonly) lockView();
 }
 // ---- Rate change: schedule, meter readings at the pump, owner approval, audit ----
@@ -1302,14 +1318,28 @@ function once(label, tone, run) {
   const b = el('button', {type: 'button', className: tone, textContent: label});
   b.onclick = async () => {
     b.disabled = true;
-    try { if (await run() !== false) { await refresh(); show('Saved'); } } catch (e) { show(e.message, true); }
+    try { if (await run() !== false && !await refreshAfterSave('Saved')) return; } catch (e) { show(e.message, true); }
     b.disabled = false;
   };
   return b;
 }
 // Late udhaar against a short shift: request first, then the owner approves.
+const listCopy = {}; // last answer of each list, kept while the new one is on its way
+function liveList(name, load, draw) {
+  const key = `${token}|${unit.id}|${name}`, note = el('p', {role: 'status', className: 'empty:hidden'}), body = el('div', {className: 'space-y-3'});
+  const paint = rows => body.replaceChildren(...draw(rows));
+  const get = () => {
+    note.replaceChildren(listCopy[key] ? 'Updating…' : 'Loading…');
+    body.inert = !!listCopy[key]; // old rows can be read, not acted on
+    load().then(rows => { paint(listCopy[key] = rows); body.inert = false; note.replaceChildren(); })
+      .catch(e => note.replaceChildren(`Could not update this list: ${e.message} `, el('button', {type: 'button', className: 'btn-line', textContent: 'Retry', onclick: get})));
+  };
+  if (listCopy[key]) paint(listCopy[key]);
+  get();
+  return el('div', {className: 'space-y-2'}, note, body);
+}
 function lateUdhaar() {
-  const u = unit.id, box = el('div', {className: 'space-y-2'});
+  const u = unit.id;
   let id = crypto.randomUUID();
   const short = data.shifts.filter(s => !s.reversed && shortParts(s).left > 0).map(s => ({id: s.id, name: `${when(s.created_at)} · ${s.staff} · remaining short ${rs(shortParts(s).left)}`}));
   const add = form('Late udhaar', [select('shift', 'Short shift', short), select('customer', 'Customer', data.parties.filter(p => p.type === 'customer')), input('amount', 'Amount (Rs.)'), input('reason', 'Reason', 'text')],
@@ -1319,49 +1349,59 @@ function lateUdhaar() {
     if (!reason) return false;
     await api('late', {unit: u, action, id: x.id, reason});
   });
-  api('late', {unit: u, action: 'list'}).then(rows => box.replaceChildren(...rows.map(x => el('div', {className: 'row'},
+  const box = liveList('late', () => api('late', {unit: u, action: 'list'}), rows => rows.map(x => el('div', {className: 'row'},
     el('p', {textContent: `${x.salesman} · ${x.customer} · ${rs(x.amount)}`}), pill(x.status),
     el('p', {textContent: `Shift (original date) ${when(x.shift_at)} · recorded ${when(x.created_at)} by ${byName(x.created_by)}`}), el('p', {textContent: x.reason}),
     ...(x.decided_by ? [el('p', {textContent: `${nice(x.status)} by ${byName(x.decided_by)} ${when(x.decided_at)}${x.decision_note ? ': ' + x.decision_note : ''}`})] : []),
-    ...(x.status === 'pending' && me.owner ? [decide(x, 'approve'), decide(x, 'reject')] : [])))))
-    .catch(e => box.replaceChildren(el('p', {textContent: e.message})));
+    ...(x.status === 'pending' && me.owner ? [decide(x, 'approve'), decide(x, 'reject')] : []))));
   return more('Late udhaar (cash short)', el('div', {}, add, box));
 }
 // Each short shift: original, adjustments, what remains, explanations and the owner's decision.
 function shortCases() {
-  const u = unit.id, box = el('div', {className: 'space-y-3'});
+  const u = unit.id;
   const send = body => api('receivable', {unit: u, ...body});
   const action = (title, fields, body, press) => {
     let id = crypto.randomUUID();
     return more(title, form(title, fields, async v => { await send({...body(v), client_id: id}); id = crypto.randomUUID(); }, press));
   };
-  const line = (k, v) => el('p', {className: 'flex gap-2'}, el('span', {textContent: k}), el('b', {textContent: v}));
-  send({action: 'list'}).then(entries => {
+  const text = (cls, t) => el('p', {className: cls, textContent: t});
+  const line = (k, v, cls = '') => el('div', {className: 'sc-line ' + cls}, el('span', {textContent: k}), el('b', {textContent: v}));
+  const box = liveList('short', () => send({action: 'list'}), entries => {
     // A shift that has left the recent list stays here while money is still owed on it.
     const older = [...new Map(entries.filter(e => e.kind === 'assign' && e.owed > 0 && !data.shifts.some(s => s.id === e.shift_id))
       .map(e => [e.shift_id, {id: e.shift_id, staff: e.salesman, created_at: e.shift_at, older: true}])).values()];
     const cases = [...data.shifts.filter(s => !s.reversed && s.variance < 0), ...older].map(s => {
       const p = s.older ? {left: 0} : shortParts(s), mine = entries.filter(e => e.shift_id === s.id).reverse();
-      return el('div', {className: 'card space-y-2 short-case'},
-        el('p', {}, el('b', {textContent: `${s.staff} · ${when(s.created_at)}`})),
-        ...(s.older ? [el('p', {textContent: 'Older shift with money still owed. Its short figures are in Reports.'})]
-          : [line('Original cash short', rs(p.original)), line('Approved late udhaar adjustment', rs(p.late)), line('Moved to staff receivable', rs(p.assigned)), line('Remaining cash short', rs(p.left))]),
-        ...mine.map(e => {
-          const kind = {explanation: 'Explanation', explanation_rejected: 'Explanation rejected', assign: 'Staff receivable', recovery: 'Recovery', reversal: 'Reversal'}[e.kind];
-          return el('div', {className: 'row'}, el('p', {textContent: `${kind}${e.amount ? ' ' + rs(e.amount) : ''}${e.kind === 'assign' ? ` · still owed ${rs(e.owed)}` : ''}${e.reversed ? ' · REVERSED' : ''}`}),
-            el('p', {textContent: `${e.note} · ${byName(e.actor)} ${when(e.created_at)}`}),
-            ...(me.owner && e.kind === 'assign' && e.owed > 0 ? [action('Record recovery', [input('amount', `Amount received (Rs., owed ${rs(e.owed)})`), select('account', 'Received into', [{id: 'cash', name: 'cash'}, {id: 'safe', name: 'safe'}], 'cash'), input('reason', 'Note', 'text')],
-              v => ({action: 'recover', ref: e.client_id, amount: n(v.amount, 100), account: v.account, reason: v.reason}), 'Save recovery')] : []),
-            ...(me.owner && ['assign', 'recovery'].includes(e.kind) && !e.reversed && (e.kind === 'recovery' || e.owed === e.amount) ? [action(`Reverse this ${kind.toLowerCase()}`, [input('reason', 'Reason', 'text')], v => ({action: 'reverse', ref: e.client_id, reason: v.reason}), 'Reverse')] : []));
-        }),
-        ...(p.left > 0 ? [action('Add explanation or evidence', [input('reason', 'What happened', 'text')], v => ({action: 'explain', shift_id: s.id, reason: v.reason}), 'Save explanation')] : []),
-        ...(p.left > 0 && me.owner ? [action('Reject explanation', [input('reason', 'Why it is rejected', 'text')], v => ({action: 'reject_explanation', shift_id: s.id, reason: v.reason}), 'Reject explanation'),
-          action('Assign to staff receivable', [el('p', {textContent: 'No cash leaves the station and nothing is cut from salary.'}), input('amount', 'Amount (Rs.)', 'number', true, p.left / 100), input('reason', 'Finding of your investigation', 'text')],
-            v => ({action: 'assign', shift_id: s.id, amount: n(v.amount, 100), reason: v.reason}), 'Assign')] : []));
-    });
+      const owing = mine.reduce((t, e) => t + (e.kind === 'assign' ? e.owed : 0), 0);
+      const [state, tone] = p.left > 0 ? ['Open', 'pending'] : owing > 0 ? ['Owed by staff', 'pending'] : ['Settled', 'approved'];
+      const history = mine.map(e => {
+        const kind = {explanation: 'Explanation', explanation_rejected: 'Explanation rejected', assign: 'Staff receivable', recovery: 'Recovery', reversal: 'Reversal'}[e.kind];
+        return el('div', {className: 'sc-entry' + (e.reversed ? ' sc-void' : '')},
+          el('div', {className: 'sc-line'}, el('b', {textContent: kind + (e.reversed ? ' · REVERSED' : '')}), el('b', {textContent: e.amount ? ' ' + rs(e.amount) : ''})),
+          ...(e.kind === 'assign' && !e.reversed ? [text('sc-owed', e.owed > 0 ? `still owed ${rs(e.owed)}` : 'fully recovered')] : []),
+          text('sc-note', e.note), text('sc-muted', `${byName(e.actor)} · ${when(e.created_at)}`),
+          ...(me.owner && e.kind === 'assign' && e.owed > 0 ? [action('Record recovery', [input('amount', `Amount received (Rs., owed ${rs(e.owed)})`), select('account', 'Received into', [{id: 'cash', name: 'cash'}, {id: 'safe', name: 'safe'}], 'cash'), input('reason', 'Note', 'text')],
+            v => ({action: 'recover', ref: e.client_id, amount: n(v.amount, 100), account: v.account, reason: v.reason}), 'Save recovery')] : []),
+          ...(me.owner && ['assign', 'recovery'].includes(e.kind) && !e.reversed && (e.kind === 'recovery' || e.owed === e.amount) ? [action(`Reverse this ${kind.toLowerCase()}`, [input('reason', 'Reason', 'text')], v => ({action: 'reverse', ref: e.client_id, reason: v.reason}), 'Reverse')] : []));
+      });
+      const actions = p.left > 0 ? [
+        ...(me.owner ? [action('Assign to staff receivable', [el('p', {textContent: 'No cash leaves the station and nothing is cut from salary.'}), input('amount', 'Amount (Rs.)', 'number', true, p.left / 100), input('reason', 'Finding of your investigation', 'text')],
+          v => ({action: 'assign', shift_id: s.id, amount: n(v.amount, 100), reason: v.reason}), 'Assign')] : []),
+        action('Add explanation or evidence', [input('reason', 'What happened', 'text')], v => ({action: 'explain', shift_id: s.id, reason: v.reason}), 'Save explanation'),
+        ...(me.owner ? [action('Reject explanation', [input('reason', 'Why it is rejected', 'text')], v => ({action: 'reject_explanation', shift_id: s.id, reason: v.reason}), 'Reject explanation')] : [])] : [];
+      const card = el('div', {className: 'card short-case'},
+        el('div', {className: 'sc-head'}, el('div', {}, el('b', {textContent: s.staff}), text('sc-muted', when(s.created_at))), el('span', {className: 'pill pill-' + tone, textContent: state})),
+        s.older ? text('sc-muted', 'Older shift with money still owed. Its short figures are in Reports.')
+          : el('div', {className: 'sc-sum'}, line('Original cash short', rs(p.original)), line('Approved late udhaar adjustment', '− ' + rs(p.late)), line('Moved to staff receivable', '− ' + rs(p.assigned)),
+              line('Remaining cash short', rs(p.left), 'sc-total ' + (p.left > 0 ? 'sc-due' : 'sc-clear'))),
+        ...(history.length ? [text('sc-title', 'History'), ...history] : []),
+        ...(actions.length ? [text('sc-title', 'Decide'), ...actions] : []));
+      return {card, rank: p.left > 0 || owing > 0 ? 0 : 1};
+    }).sort((x, y) => x.rank - y.rank).map(x => x.card);
     const owed = entries.filter(e => e.kind === 'assign').reduce((t, e) => t + e.owed, 0);
-    box.replaceChildren(line('Staff receivable still owed', rs(owed)), ...(cases.length ? cases : [el('p', {textContent: 'No cash short in the recent shifts'})]));
-  }).catch(e => box.replaceChildren(el('p', {textContent: e.message})));
+    return [el('div', {className: 'card sc-owed-total'}, el('span', {textContent: 'Staff receivable still owed'}), el('b', {textContent: rs(owed)})),
+      ...(cases.length ? cases : [el('p', {textContent: 'No cash short in the recent shifts'})])];
+  });
   return more('Cash short cases and staff receivable', box);
 }
 // Handovers: claimed, received and disputed side by side. Only the owner decides a difference.

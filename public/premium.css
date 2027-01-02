@@ -224,3 +224,26 @@ html:not(.light) #view details>summary{background:linear-gradient(160deg,#112244
 #view details>summary::after{content:"+";float:right;opacity:.6}
 #view details[open]>summary::after{content:"−"}
 #view details>.card>h3:first-child,#view details>form>h3:first-child{display:none}
+
+/* 47.10 Cash short cases: a ledger that adds up, then history, then decisions */
+#view .sc-owed-total{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.sc-owed-total b{font-size:22px;white-space:nowrap;color:#ffb35c}
+.sc-head,.sc-line{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.sc-line b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.sc-head b{font-size:17px}
+.sc-sum{margin-top:12px;border-top:1px solid var(--line)}
+.sc-sum .sc-line{padding:7px 0}
+.sc-sum .sc-total{border-top:1px solid var(--line);padding:12px 0 4px;align-items:center;font-weight:700}
+.sc-total b{font-size:24px}
+.sc-due b{color:#ffb35c}.sc-clear b{color:#34d399}
+.sc-title{margin:16px 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.65}
+.sc-entry{border-left:3px solid var(--o1);padding:2px 0 2px 12px;margin-bottom:12px}
+.sc-void{opacity:.55;border-left-color:var(--line)}
+.sc-owed{color:#ffb35c;font-weight:600}
+.sc-muted{font-size:13px;opacity:.65}
+.sc-note{margin:4px 0}
+.light .sc-owed-total b,.light .sc-due b,.light .sc-owed{color:#b45309}
+.light .sc-clear b{color:#047857}
+#view .short-case details{margin-top:8px}
+#view .short-case details>summary{margin-bottom:0}
+#view .short-case details>form.card{margin-top:8px;box-shadow:none;background:transparent}
