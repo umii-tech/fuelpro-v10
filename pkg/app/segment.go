@@ -45,8 +45,14 @@ func segment(ctx context.Context, tx *sql.Tx, in *Input) error {
 			}
 			first := part
 			first.Closing, first.Price = c.at, c.old
+			// Test litres that do not fit before the change move to the next part.
+			carry := first.Test - (first.Closing - first.Opening)
+			if carry < 0 {
+				carry = 0
+			}
+			first.Test -= carry
 			out = append(out, first)
-			part.Opening, part.Price, part.Test = c.at, c.new, 0
+			part.Opening, part.Price, part.Test = c.at, c.new, carry
 			if _, err = tx.ExecContext(ctx, `UPDATE rate_readings SET shift_id=$1 WHERE change_id=$2 AND nozzle_id=$3`, in.ID, c.id, l.NozzleID); err != nil {
 				return err
 			}
@@ -55,11 +61,7 @@ func segment(ctx context.Context, tx *sql.Tx, in *Input) error {
 				return err
 			}
 		}
-		if len(cuts) > 0 {
-			part.Test = l.TestNew
-		} else {
-			part.Test += l.TestNew
-		}
+		part.Test += l.TestNew
 		out = append(out, part)
 		for _, p := range out {
 			if p.NozzleID == l.NozzleID && p.Test > p.Closing-p.Opening {

@@ -229,7 +229,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.3', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -340,9 +340,10 @@ const pages = {
     const sticky = el('div', {className: 'sticky-sum', role: 'status'});
     const press = salesman ? 'Send for approval' : 'Save and post';
     // Nozzle lines split at approved rate change readings, exactly as the server will post them.
-    const split = l => { const cuts = (rates.changes || []).filter(c => c.status === 'approved').flatMap(c => c.nozzles.filter(z => z.nozzle_id === l.id && !z.used && z.reading != null).map(z => ({at: z.reading, old: c.old_price, now: c.new_price}))).sort((a, b) => a.at - b.at);
+    const split = l => { const cuts = (rates.changes || []).filter(c => c.status === 'approved').flatMap(c => c.nozzles.filter(z => z.nozzle_id === l.id && !z.used && z.reading != null).map(z => ({id: c.id, at: z.reading, old: c.old_price, now: c.new_price}))).sort((a, b) => a.at - b.at);
       let part = {opening: l.opening, closing: l.closing, test: l.test, price: l.price}; const out = [];
-      for (const c of cuts) { const at = Math.min(Math.max(c.at, part.opening), l.closing); out.push({...part, closing: at, price: c.old}); part = {...part, opening: at, test: 0, price: c.now}; }
+      cuts.sort((a, b) => a.at - b.at || a.id - b.id); // same order as the server
+      for (const c of cuts) { const at = Math.min(Math.max(c.at, part.opening), l.closing); const test = Math.max(0, Math.min(part.test, at - part.opening)); out.push({...part, closing: at, test, price: c.old}); part = {...part, opening: at, test: part.test - test, price: c.now}; }
       part.test += l.testNew; return [...out, part]; };
     let live; // the figures behind the live preview, reused by the review popup
     const shift = form('Shift entry', [head('1. Meters'), select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads, head('2. Cash'),
