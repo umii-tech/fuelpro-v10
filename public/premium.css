@@ -263,3 +263,23 @@ html:not(.light) #view details>summary{background:linear-gradient(160deg,#112244
 .light .kpis>.card.bad p+p{color:#b91c1c!important}
 .calc .over>*,.shift-figures .over{color:#fcd34d}
 .light .calc .over>*,.light .shift-figures .over{color:#92400e}
+
+.shift-card[hidden]{display:none}
+.show-more{display:block;width:100%;min-height:44px;margin-top:.5rem}
+#view[data-page=Accounts] .kpis>.card,#view[data-page=Reports] .kpis>.card{text-align:right}
+
+#view table tr[hidden],.show-more[hidden]{display:none!important}
+.table-find{min-height:44px;margin:.5rem 0 .25rem}
+@media (min-width:900px){
+  .table-scroll{max-height:65vh;overflow:auto}
+  .table-scroll th{position:sticky;top:0;z-index:1;background:#112244}
+  .light .table-scroll th{background:#fff}
+}
+
+.peek{display:block;margin-left:auto;min-height:44px;padding:0 .75rem;background:transparent;border:0;font-size:.85rem;opacity:.8}
+.dialog-x{float:right;min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:12px;background:transparent;color:inherit}
+button{transition:transform .12s,filter .12s}
+button:not(:disabled):active{transform:scale(.98)}
+@media (hover:hover){button:not(:disabled):hover{filter:brightness(1.08)}}
+:is(button,input,select,textarea,summary):focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}

@@ -183,6 +183,17 @@ function form(title, fields, save, press = 'Save') {
   };
   return f;
 }
+// Only the three newest cards are shown until asked. Nothing is redrawn, so the scroll stays.
+let allShifts = false;
+function recent(card) {
+  const rows = [...card.querySelectorAll('.shift-card')];
+  if (rows.length <= 3) return card;
+  const btn = el('button', {type: 'button', className: 'btn-line show-more'});
+  const draw = () => { rows.forEach((r, i) => { r.hidden = !allShifts && i >= 3; }); btn.textContent = allShifts ? 'Show less ▴' : `Show all ${rows.length} ▾`; btn.ariaExpanded = allShifts; };
+  btn.onclick = () => { allShifts = !allShifts; draw(); };
+  draw(); card.append(btn);
+  return card;
+}
 const list = (title, rows) => el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
   ...(rows.length ? rows : [emptyState()]).map(t => typeof t === 'string' ? el('p', {textContent: t}) : t));
 // Empty tables get an icon, a clear line and, where useful, a button.
@@ -199,7 +210,7 @@ const perStation = key => () => [['Station', 'Amount'], data.map(u => [`${u.stat
 const balances = type => () => [['Name', 'Balance'], of(type).filter(p => p.balance).map(p => [p.name, rs(p.balance)])];
 const of = type => data.parties.filter(p => p.type === type);
 const shiftRow = s => el('p', {}, `${s.reversed ? '[REVERSED] ' : ''}${when(s.created_at)} ${s.staff}: ${rs(s.sales)}, variance `,
-  el('b', {className: s.variance < 0 ? 'short' : '', textContent: rs(s.variance)}),
+  el('b', {className: s.variance < 0 ? 'short' : s.variance > 0 ? 'over' : '', textContent: rs(s.variance)}),
   `${Math.abs(s.variance) > unit.variance_limit ? ' (check)' : ''}, entered by ${byName(s.entered_by)}`);
 function rows(key, label, type) {
   const box = el('div', {className: 'space-y-2'});
@@ -246,7 +257,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.13', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.16', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -709,7 +720,7 @@ const pages = {
     const filter = ro(dateField('on', 'Show one date (empty shows recent)', false, onDate));
     filter.querySelector('input[type=text]').onchange = () => { onDate = filter.querySelector('input[type=hidden]').value; render(); }; // on change, so typing keeps focus
     return [filter, shortCases(), lateUdhaar(), handoverList(),
-      list('Shifts', data.shifts.filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row shift-card'},
+      recent(list('Shifts', [...data.shifts].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row shift-card'},
         el('div', {className: 'shift-line'}, el('b', {textContent: x.staff}), pill(x.reversed ? 'reversed' : 'approved')),
         el('p', {className: 'shift-time', textContent: when(x.created_at)}),
         el('div', {className: 'shift-figures'},
@@ -719,7 +730,7 @@ const pages = {
           const reason = await ask('Reverse this shift?', [`${x.staff}, ${when(x.created_at)}`, `Sale ${rs(x.sales)}`, `Counted ${rs(x.counted)}`, `Variance ${rs(x.variance)}`], {label: 'Reverse shift', tone: 'btn-bad', reason: true});
           if (!reason) return;
           try { await api('reverse', {unit: unit.id, id: x.id, reason}); await refreshAfterSave('Shift reversed'); } catch (e) { show(e.message, true); }
-        }})])))),
+        }})]))))),
 stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(hist.spent)], [hist.gross >= hist.spent ? 'Net profit' : 'Net loss', rs(hist.gross - hist.spent)], ['Sales without cost', String(hist.uncosted)], ['Rate gain or loss, listed changes', rs(sum(hist.rates.map(h => ({v: (h.stock || 0) * (h.new_price - h.old_price) / 1000})), 'v'))]]),
       el('div', {className: 'card'}, pick, statement),
       table('Rate changes', ['Date', 'Product', 'Old', 'New', `Stock then (${KINDS[unit.kind][1]})`, 'Gain or loss on stock', 'New margin', 'By'],
@@ -819,7 +830,31 @@ function saveCsv(name, heads, rows) {
   download(name, 'text/csv', '\ufeff' + [[BRAND + ': ' + unit.station + ' ' + KINDS[unit.kind][0], 'Umar Tech Studio 0316-8432329'], heads, ...rows].map(r => r.map(cell).join(',')).join('\n'));
 }
 const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Reversed'], data.shifts.map(s => [when(s.created_at), s.staff, byName(s.entered_by), s.sales / 100, s.variance / 100, s.reversed ? 'yes' : '']));
-function table(title, heads, rows, empty = 'Nothing here yet', action) {
+// A long table gets a search box and shows 25 rows at a time. Nothing is redrawn or recalculated.
+function table(...args) {
+  const card = plainTable(...args), lines = [...card.querySelectorAll('table tr')].slice(1);
+  if (lines.length <= 10) return card;
+  let limit = 25;
+  const find = el('input', {type: 'search', className: 'w-full table-find', placeholder: 'Search', ariaLabel: `Search ${args[0]}`});
+  const count = el('small', {role: 'status'}), more = el('button', {type: 'button', className: 'btn-line show-more'});
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    let found = 0;
+    for (const line of lines) { const match = line.textContent.toLowerCase().includes(q); if (match) found++; line.hidden = !match || found > limit; }
+    count.textContent = `${Math.min(found, limit)} of ${found}`;
+    more.hidden = found <= limit;
+    more.textContent = `Show more (${found - limit} left)`;
+  };
+  find.oninput = () => { limit = 25; draw(); };
+  more.onclick = () => { limit += 25; draw(); };
+  const box = card.querySelector('table').parentElement;
+  box.classList.add('table-scroll');
+  box.before(find, count);
+  box.after(more);
+  draw();
+  return card;
+}
+function plainTable(title, heads, rows, empty = 'Nothing here yet', action) {
   heads = heads.map(h => h === 'Time' ? 'Time (PKT)' : h);
   const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { // Money columns are right aligned, the heading included.
     const money = /^[-−+]?\s?Rs\.?\s?[-−]?[\d,.]+$/.test(String((rows[0] || [])[i] ?? '')); const td = el(tag, {className: 'p-2 text-left' + (money ? ' num' : '')}, nice(c)); td.dataset.label = heads[i]; return td; }));
@@ -956,6 +991,7 @@ function render() {
   const open = page === shown ? [...$('#view').querySelectorAll(':scope > details[open] > summary')].map(x => x.textContent) : [];
   $('#view').classList.toggle('enter', page !== shown); shown = page; // animate only on page change
   const kids = pages[page]();
+  $('#view').dataset.page = page;
   // 46. The subscription page must stay usable while read-only (that is where a payment request
   // is sent) and the licence console belongs to the platform owner; everything else is locked.
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
@@ -1229,7 +1265,8 @@ function openNotices() {
     sound.textContent = store.get('sound') ? 'Sound on' : 'Sound off'; beep();
   }});
   const read = readSet();
-  d.append(el('h3', {className: 'text-lg font-bold', textContent: 'Notifications'}),
+  d.append(el('button', {type: 'button', className: 'dialog-x', textContent: '✕', ariaLabel: 'Close notifications', onclick: () => d.close()}),
+    el('h3', {className: 'text-lg font-bold', textContent: 'Notifications'}),
     ...(notices.length ? notices.map(x => el('button', {type: 'button', className: 'notice' + (read.has(x.k) ? '' : ' new'), onclick: () => {
       markRead([x.k]); d.close();
       const u = me.units.find(y => y.id === x.unit); if (u) { unit = u; $('#unit').value = u.id; sessionStorage.setItem('u', u.id); }
@@ -1423,4 +1460,12 @@ function handoverList() {
         async v => { await api('handover', {unit: u, move_id: h.id, client_id: id, outcome: v.outcome, amount: n(v.amount, 100), reason: v.reason}); id = crypto.randomUUID(); }, 'Save decision'))] : []));
   });
   return more('Cash handovers', el('div', {className: 'space-y-3'}, ...(cards.length ? cards : [el('p', {textContent: 'No handovers yet'})])));
+}
+
+// The sign-in forms are plain HTML, so they get their Show button here.
+for (const i of document.querySelectorAll('input[type=password]')) {
+  if (i.nextElementSibling?.className === 'peek') continue;
+  const b = el('button', {type: 'button', className: 'peek', textContent: 'Show', ariaLabel: 'Show password'});
+  b.onclick = () => { const hidden = i.type === 'password'; i.type = hidden ? 'text' : 'password'; b.textContent = hidden ? 'Hide' : 'Show'; b.ariaLabel = hidden ? 'Hide password' : 'Show password'; };
+  i.after(b);
 }
