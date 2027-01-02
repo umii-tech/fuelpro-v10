@@ -24,3 +24,8 @@ label{display:block!important;margin:0 0 6px!important;position:static!important
 input,select,textarea{position:static!important;width:100%!important;box-sizing:border-box!important}
 .card,.panel{overflow:visible!important}
 canvas,svg{max-height:220px!important;width:100%!important}
+/* P1 fixes: labels visible, one theme, no overlap */
+aside,aside *{color:#f8fafc!important}
+aside a,aside button{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+form label{clear:both!important}
+form input,form select,form textarea{margin-top:4px!important;margin-bottom:12px!important}
