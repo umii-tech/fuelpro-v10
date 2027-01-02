@@ -35,3 +35,5 @@ form input,form select,form textarea{margin-top:4px!important;margin-bottom:12px
 #nav button,.navitem{font-size:15px!important;color:#f8fafc!important;overflow:visible!important}
 #nav button span,.navitem span{display:inline!important;opacity:1!important;visibility:visible!important}
 .grid label,.grid input,.grid select{grid-column:1/-1!important}
+.navitem span{display:inline!important}
+aside{width:260px!important}
