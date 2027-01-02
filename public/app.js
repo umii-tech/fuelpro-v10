@@ -145,7 +145,7 @@ function eye(i) {
   b.onclick = () => { i.type = i.type === 'password' ? 'text' : 'password'; b.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
   return el('span', {className: 'flex gap-2'}, i, b);
 }
-const LABELS = {morning: 'Morning', evening: 'Evening', night: 'Night', day: 'Day', cash: 'Cash', bank: 'Bank', digital: 'Digital', safe: 'Safe', easypaisa: 'Easypaisa', present: 'Present', late: 'Late', half_day: 'Half day', leave: 'Leave', absent: 'Absent', basic: 'Basic', growth: 'Growth', pro: 'Pro', trial: 'Trial', transfer: 'Transfer', 'shift cash': 'Shift cash', 'counter sale': 'Counter sale', 'office expense': 'Office expense', 'carriage and tip': 'Carriage and tip', udhaar: 'Udhaar', recovery: 'Recovery', 'customer recovery': 'Customer recovery', 'supplier payment': 'Supplier payment', 'opening balance': 'Opening balance', 'counter udhaar': 'Counter udhaar', 'sale return': 'Sale return', reversal: 'Reversal', pending: 'Pending', approved: 'Approved', rejected: 'Rejected'};
+const LABELS = {enterprise: 'Enterprise', morning: 'Morning', evening: 'Evening', night: 'Night', day: 'Day', cash: 'Cash', bank: 'Bank', digital: 'Digital', safe: 'Safe', easypaisa: 'Easypaisa', present: 'Present', late: 'Late', half_day: 'Half day', leave: 'Leave', absent: 'Absent', basic: 'Basic', growth: 'Growth', pro: 'Pro', trial: 'Trial', transfer: 'Transfer', 'shift cash': 'Shift cash', 'counter sale': 'Counter sale', 'office expense': 'Office expense', 'carriage and tip': 'Carriage and tip', udhaar: 'Udhaar', recovery: 'Recovery', 'customer recovery': 'Customer recovery', 'supplier payment': 'Supplier payment', 'opening balance': 'Opening balance', 'counter udhaar': 'Counter udhaar', 'sale return': 'Sale return', reversal: 'Reversal', pending: 'Pending', approved: 'Approved', rejected: 'Rejected'};
 const nice = v => LABELS[v] || v;
 function fail(f, message) {
   let p = f.querySelector('.formerr');
@@ -257,7 +257,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.19', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.20', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -987,7 +987,7 @@ function khata(p, type) {
     const sum = sign => rows.reduce((n, l) => n + (Math.sign(l.amount) === sign ? Math.abs(l.amount) : 0), 0);
     const oldest = rows[rows.length - 1];
     out.replaceChildren(
-      el('p', {textContent: rows.length ? `Is muddat mein: pehle ka balance ${rs(oldest.balance - oldest.amount)} · ${cust ? 'udhaar' : 'maal'} ${rs(sum(1))} · ${cust ? 'recovery' : 'payment'} ${rs(sum(-1))} · aakhir mein ${rs(rows[0].balance)}` : 'In tareekhon mein koi entry nahi'}),
+      rows.length ? el('div', {className: 'card period'}, ...[['Pehle ka balance', oldest.balance - oldest.amount], [cust ? 'Udhaar' : 'Maal', sum(1)], [cust ? 'Recovery' : 'Payment', sum(-1)], ['Aakhri balance', rows[0].balance]].map(([k, v]) => el('p', {}, el('span', {textContent: k}), el('b', {textContent: rs(v)})))) : el('p', {textContent: 'In tareekhon mein koi entry nahi'}),
       table('Ledger', ['Time (PKT)', 'Entry', cust ? 'Udhaar diya' : 'Payable', cust ? 'Recovery mili' : 'Paid', 'Balance'], rows.map(l => [whenSec(l.created_at), nice(l.note), l.amount > 0 ? rs(l.amount) : '-', l.amount < 0 ? rs(-l.amount) : '-', standing(l.balance, type)]), 'No entries'));
   };
   from.onchange = to.onchange = draw;

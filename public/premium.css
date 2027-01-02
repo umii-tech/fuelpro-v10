@@ -309,3 +309,10 @@ html:not(.light) :is(input:not([type=checkbox]):not([type=radio]),select,textare
 html:not(.light) input[type=file]::file-selector-button{background:#112244;color:#fff;border:1px solid var(--line);border-radius:10px;padding:.5rem .8rem;margin-right:.6rem}
 /* Link buttons (Call, WhatsApp, Email) sit centred like real buttons. */
 a.btn-line{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none}
+
+.period p{display:flex;justify-content:space-between;gap:1rem;margin:.2rem 0}
+.period b{font-variant-numeric:tabular-nums}
+/* Alert: the message has its own line and the buttons sit under it. */
+#msg.error{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem}
+#msg.error>span{flex:1 0 100%;overflow-wrap:anywhere}
+#msg.error:empty{display:none}
