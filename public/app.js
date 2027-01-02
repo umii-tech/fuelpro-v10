@@ -202,7 +202,7 @@ const vr = v => el('span', {className: v < 0 ? 'short' : '', textContent: rs(v)}
 const byName = v => v && v.includes('@') ? 'Owner' : v; // never show a login email as a person
 const stats = pairs => {
   const detail = el('div');
-  const card = ([k, v, rows]) => ro(el(rows ? 'button' : 'div', {className: 'card text-left' + (/loss|short/i.test(k) ? ' bad' : ''), ...(rows ? {type: 'button', 'aria-label': `${nice(k)}: show the rows`, onclick: () => { detail.replaceChildren(table(k, ...rows())); detail.scrollIntoView({block: 'nearest'}); }} : {})},
+  const card = ([k, v, rows]) => ro(el(rows ? 'button' : 'div', {className: 'card text-left' + (/loss|short/i.test(k) || /^\s*[-−]/.test(String(v)) ? ' bad' : ''), ...(rows ? {type: 'button', 'aria-label': `${nice(k)}: show the rows`, onclick: () => { detail.replaceChildren(table(k, ...rows())); detail.scrollIntoView({block: 'nearest'}); }} : {})},
     el('p', {textContent: nice(k)}), el('p', {className: 'text-xl font-bold break-words', textContent: v}), ...(rows ? [el('small', {className: 'drill', textContent: 'Show rows'})] : [])));
   return el('div', {className: 'space-y-3'}, el('div', {className: 'kpis grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.filter(c => !(unit?.kind === 'lube' && String(c[0]).startsWith('Sales, last'))).map(card)), detail);
 };
@@ -257,7 +257,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.20', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=48.1', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -842,7 +842,8 @@ function table(...args) {
     draw(); card.append(btn);
     return card;
   }
-  if (lines.length <= 10) return card;
+  const short = args[0] === 'Account history' && lines.length > 3; // newest 3, the rest on request
+  if (lines.length <= 10) return short ? newestThree(card, lines) : card;
   let limit = 25;
   const find = el('input', {type: 'search', className: 'w-full table-find', placeholder: 'Search', ariaLabel: `Search ${args[0]}`});
   const count = el('small', {role: 'status'}), more = el('button', {type: 'button', className: 'btn-line show-more'});
@@ -861,12 +862,27 @@ function table(...args) {
   box.before(find, count);
   box.after(more);
   draw();
+  return short ? newestThree(card, lines, [find, count, more], draw) : card;
+}
+let historyOpen = false; // stays as chosen while the account filter redraws the table
+function newestThree(card, lines, tools = [], redraw = () => lines.forEach(line => { line.hidden = false; })) {
+  card.classList.add('history-card');
+  const btn = el('button', {type: 'button', className: 'btn-line show-all'});
+  btn.dataset.ro = 'ok'; // reading more is allowed on a read-only account
+  const draw = () => {
+    tools.forEach(t => t.classList.toggle('ui48-gone', !historyOpen));
+    if (historyOpen) redraw(); else lines.forEach((line, i) => { line.hidden = i >= 3; });
+    btn.textContent = historyOpen ? 'Show less ▲' : `Show all (${lines.length}) ▼`;
+    btn.ariaExpanded = historyOpen;
+  };
+  btn.onclick = () => { historyOpen = !historyOpen; draw(); if (!historyOpen) card.scrollIntoView({block: 'nearest'}); };
+  draw(); card.append(btn);
   return card;
 }
 function plainTable(title, heads, rows, empty = 'Nothing here yet', action) {
   heads = heads.map(h => h === 'Time' ? 'Time (PKT)' : h);
   const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { // Money columns are right aligned, the heading included.
-    const money = /^[-−+]?\s?Rs\.?\s?[-−]?[\d,.]+$/.test(String((rows[0] || [])[i] ?? '')); const td = el(tag, {className: 'p-2 text-left' + (money ? ' num' : '')}, nice(c)); td.dataset.label = heads[i]; return td; }));
+    const money = /^[-−+]?\s?Rs\.?\s?[-−]?[\d,.]+$/.test(String((rows[0] || [])[i] ?? '')); const td = el(tag, {className: 'p-2 text-left' + (money ? ' num' : '') + (money && /^\s*[-−]/.test(String(c)) ? ' out' : '')}, nice(c)); td.dataset.label = heads[i]; return td; }));
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
     rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : emptyState(empty),
     ...(action ? [action] : []));
@@ -1313,6 +1329,9 @@ function openNotices() {
 }
 $('#bell').onclick = () => { if (store.get('sound')) { audio = audio || new AudioContext(); audio.resume(); } openNotices(); };
 $('#menu').onclick = openMenu;
+// v48: the toast sits under the real header height (one row from 361 px, two rows up to 360 px, taller with a large system font)
+const topBar = $('aside.top'), headerHeight = () => document.documentElement.style.setProperty('--header-h', topBar.getBoundingClientRect().height + 'px');
+if (typeof ResizeObserver === 'function') new ResizeObserver(headerHeight).observe(topBar); else headerHeight();
 $('#back').onclick = () => history.back();
 // The phone's Back button returns to the previous screen without reloading.
 let depth = 0;

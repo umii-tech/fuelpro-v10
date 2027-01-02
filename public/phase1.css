@@ -1,0 +1,51 @@
+/* Pump-Nigran v48 — Phase 1 presentation fixes (P0/P1).
+   Loaded after premium.css. Presentation only: no calculation, request, route,
+   storage or schema change. Every rule below maps to a numbered item in UIUX-SPEC-v48.md. */
+
+/* P0-1  The hidden attribute must always win. Tailwind display utilities (.block, .flex, .grid)
+   have higher specificity than [hidden], so label.block fields stayed visible in the Tank dip
+   form (Dip cm / Reason without a chart) and in POS (Paid into after choosing udhaar). */
+[hidden]{display:none!important}
+
+/* P0-2  Wide tables scroll inside their card on tablet and desktop instead of widening the page.
+   (Phones keep the stacked layout.) */
+#view .card>div:has(>table){max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+@media (min-width:768px){#view .card>div:has(>table) table.stack{min-width:max-content}}
+
+/* P0-3  The toast sits under the real header height (one row from 361 px, two rows up to 360 px,
+   taller with a large system font). app.js keeps --header-h equal to the header's height (ResizeObserver);
+   +20 px = the 12 px page padding above the header + an 8 px gap. */
+@media (max-width:899px){.toast{top:calc(var(--header-h,80px) + 20px + env(safe-area-inset-top,0px))}}
+
+/* P0-4  Licence Manager: the plan row and the day row wrap instead of overflowing the card. */
+#view[data-page="Licence Manager"] .card>.flex.gap-2:has(>select){flex-wrap:wrap}
+#view[data-page="Licence Manager"] .card>.flex.gap-2:has(>select)>select{flex:1 1 100%;min-width:0}
+#view[data-page="Licence Manager"] .card>.flex.gap-2:has(>select)>.btn-line{flex:1 1 0;min-width:0;padding-inline:.5rem}
+#view[data-page="Licence Manager"] .card>.flex.gap-2:has(>input[type=number])>input{flex:1 1 0;min-width:0}
+#view[data-page="Licence Manager"] .card>.grid.grid-cols-2>button{white-space:normal;line-height:1.2;padding-inline:.5rem}
+
+/* P1-5  Bottom navigation: every slot gets an equal share and labels stay inside it with a large system font. */
+.bottom:not(.hidden){grid-auto-columns:minmax(0,1fr)}
+.bottom button{min-width:0}
+.bottom button span{font-size:clamp(10px,2.9vw,12px);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+
+/* P1-6  Sign-in: one logo, a shorter hero, brand-coloured tabs, a real Show button. */
+.auth-logo{display:none}
+.auth-hero{height:auto;padding:14px;gap:14px}
+.auth-hero img{width:84px;height:84px;border-radius:16px}
+.auth-hero h2{font-size:22px}
+.auth-hero p{font-size:14px}
+.auth-tabs button[aria-pressed=true]{background:linear-gradient(120deg,#ff9a3d,var(--o1) 55%,var(--o2));color:#1c0d02}
+.auth-form .peek{justify-self:end;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font-size:12px;font-weight:600}
+
+/* P1-7  In-app footer: one compact line (the full line stays on the sign-in screen); the narrowest phones may wrap. */
+#app:not(.hidden)~footer{font-size:11px;line-height:1.3;padding:6px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:340px){#app:not(.hidden)~footer{white-space:normal}}
+
+/* P1-9  Collapsible section rows may wrap their label: a long title in a large system font
+   ("Record an expense paid outside a shift") must not widen the page. */
+#view summary.btn-line{white-space:normal;line-height:1.25;height:auto;min-height:44px;padding-block:.5rem}
+
+/* P1-8  Focus ring in the brand colour; small row buttons keep a 44 px target on touch screens. */
+:is(button,input,select,textarea,summary,a):focus-visible{outline-color:var(--o1)}
+@media (hover:none){button.sm,.shift-reverse{min-height:44px}}

@@ -1,0 +1,12 @@
+/* Glassmorphism frosted - UI only, functions untouched */
+body{background:radial-gradient(1200px 600px at 20% -10%,#14532d55,transparent),radial-gradient(1000px 500px at 110% 10%,#0ea5e955,transparent),linear-gradient(160deg,#07131f,#0a1f2e 55%,#071a12)!important;background-attachment:fixed!important}
+.card,.kpi,.panel,.modal,.sheet,nav,.bottom-nav,.sidebar,header,.toast,button,input,select,textarea,table{backdrop-filter:blur(18px) saturate(160%)!important;-webkit-backdrop-filter:blur(18px) saturate(160%)!important}
+.card,.kpi,.panel,.modal,.sheet{background:linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.05))!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:22px!important;box-shadow:0 18px 45px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.25)!important}
+nav,.bottom-nav,.sidebar,header{background:rgba(10,25,35,.55)!important;border:1px solid rgba(255,255,255,.16)!important;box-shadow:0 12px 35px rgba(0,0,0,.35)!important}
+button{border-radius:16px!important;border:1px solid rgba(255,255,255,.18)!important;box-shadow:0 8px 22px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.2)!important;transition:transform .15s ease,filter .15s ease!important}
+button:active{transform:scale(.97)!important}
+input,select,textarea{background:rgba(255,255,255,.09)!important;border:1px solid rgba(255,255,255,.2)!important;border-radius:16px!important;color:#fff!important}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(56,189,248,.7)!important;outline-offset:2px!important}
+table{background:rgba(255,255,255,.06)!important;border-radius:18px!important;overflow:hidden!important}
+th{background:rgba(255,255,255,.1)!important}
+tr{border-color:rgba(255,255,255,.1)!important}
