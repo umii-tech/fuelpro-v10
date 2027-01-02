@@ -533,10 +533,40 @@ const pages = {
     const tanks = data.items.filter(i => i.stock != null), U = KINDS[unit.kind][1];
     // 17. The dip form shows the book stock and the difference before saving.
     const dipInfo = el('p', {className: 'font-bold', role: 'status'});
-    const dip = form('Tank dip', [select('id', 'Tank', tanks), input('value', `Measured quantity (${U})`)], v => send('dip', v, n(v.value, 1000)), 'Save dip');
-    dip.oninput = () => { const v = Object.fromEntries(new FormData(dip)), t = tanks.find(x => x.id == v.id); dipInfo.textContent = t ? `Book stock ${qty(t.stock)} ${U}${t.capacity ? ` · capacity ${qty(t.capacity)} ${U}` : ''} · difference ${qty(n(v.value, 1000) - t.stock)} ${U}` : 'Choose a tank'; };
+    const chartOf = id => (ops.charts || []).filter(c => c.item_id == id);
+    const litresAt = (c, mm) => { const k = c.findIndex(p => p.mm >= mm); if (k < 0 || (k === 0 && c[0].mm !== mm)) return null; const b = c[k], a = c[k - 1] || b; return Math.round(a.qty + (mm - a.mm) * (b.mm === a.mm ? 0 : (b.qty - a.qty) / (b.mm - a.mm))); };
+    const litreBox = input('value', `Measured quantity (${U})`), cmBox = input('cm', 'Dip (cm)'), why = input('text', 'Reason for the difference', 'text', false);
+    const dip = form('Tank dip', [select('id', 'Tank', tanks), cmBox, litreBox, why], v => chartOf(v.id).length ? manageOps({action: 'dip', id: Number(v.id), mm: n(v.cm, 10), text: v.text}) : send('dip', v, n(v.value, 1000)), 'Save dip');
+    dip.oninput = () => {
+      const v = Object.fromEntries(new FormData(dip)), t = tanks.find(x => x.id == v.id), c = chartOf(v.id);
+      cmBox.hidden = !c.length; litreBox.hidden = !!c.length; why.hidden = !c.length;
+      cmBox.querySelector('input').required = !!c.length; litreBox.querySelector('input').required = !c.length;
+      const got = !t ? null : c.length ? (v.cm ? litresAt(c, n(v.cm, 10)) : null) : v.value ? n(v.value, 1000) : null;
+      why.querySelector('input').required = !!c.length && got != null && got !== t.stock;
+      dipInfo.className = 'font-bold' + (got != null && got < t.stock ? ' short' : '');
+      dipInfo.textContent = !t ? 'Choose a tank' : `Book stock ${qty(t.stock)} ${U}` + (got != null ? ` · measured ${qty(got)} ${U} · difference ${qty(got - t.stock)} ${U}` : c.length && v.cm ? ' · this dip is outside the chart' : '');
+    };
     dip.append(dipInfo);
     dip.oninput();
+    // The chart is this business's own data: pasted from Excel or read from a CSV file.
+    const area = el('textarea', {name: 'rows', className: 'field', rows: 6, placeholder: 'cm, litres\n10, 250\n20, 640'}), note = el('p', {role: 'status'});
+    const parse = () => area.value.split('\n').map(l => l.trim()).filter(l => /\d/.test(l)).map((l, k) => {
+      const p = /[\t;]/.test(l) ? l.split(/[\t;]/).map(x => x.replace(/,/g, '')) : l.split(/[,\s]+/);
+      if (p.length !== 2 || p.some(x => x.trim() === '' || !isFinite(x))) throw Error(`Line ${k + 1} needs exactly two numbers (cm, litres): ${l}`);
+      return {mm: n(p[0], 10), qty: n(p[1], 1000)};
+    });
+    const preview = () => {
+      try {
+        const p = parse(), rate = p.slice(1).map((x, k) => (x.qty - p[k].qty) / (x.mm - p[k].mm)), mid = [...rate].sort((a, b) => a - b)[rate.length >> 1];
+        const odd = rate.findIndex(x => x <= 0 || x > mid * 3);
+        note.className = odd < 0 ? '' : 'short';
+        note.textContent = !p.length ? 'No chart lines yet' : `${p.length} lines: ${p[0].mm / 10} to ${p.at(-1).mm / 10} cm, ${qty(p[0].qty)} to ${qty(p.at(-1).qty)} ${U}` + (odd < 0 ? '' : ` · check the step at ${p[odd + 1].mm / 10} cm`);
+      } catch (e) { note.className = 'short'; note.textContent = e.message; }
+    };
+    const file = el('input', {type: 'file', accept: '.csv,.txt', className: 'field', onchange: async () => { if (file.files[0]) { area.value = await file.files[0].text(); preview(); } }});
+    area.oninput = preview;
+    const chart = form('Tank dip chart (optional)', [select('id', 'Tank', tanks), el('label', {className: 'block'}, 'CSV file', file), el('label', {className: 'block'}, 'Or paste from Excel: cm and litres', area), note,
+      el('small', {textContent: 'Saving replaces this tank’s chart. Saving an empty box removes it.'})], v => manageOps({action: 'chart', id: Number(v.id), points: parse()}), 'Save chart');
     // 15. Attendance: one line per staff member for the chosen day; the grid below keeps two weeks.
     const STATUS = [['present', 'P'], ['late', 'L'], ['half_day', 'H'], ['absent', 'A'], ['leave', 'V']];
     const dayBox = ro(dateField('day', 'Day', true, attDay)); // choosing a day only reads
@@ -557,9 +587,9 @@ const pages = {
     draw();
     const days = [...new Set((ops.attendance_days || []).map(a => a.day))].sort().reverse();
     const pick = el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: 'Mark attendance'}), dayBox, grid);
-    return [...(unit.kind === 'cng' ? [] : [dip,
+    return [...(unit.kind === 'cng' ? [] : [dip, chart,
         form('Tank capacity', [select('id', 'Tank', tanks), input('value', `Capacity (${U})`)], v => send('capacity', v, n(v.value, 1000)), 'Save capacity'),
-        table('Dip history', ['Time (PKT)', 'Tank', `Measured (${U})`, `Book (${U})`, `Difference (${U})`, 'By'], ops.dips.map(d => [when(d.created_at), d.item, qty(d.measured), qty(d.book), vr(d.measured - d.book), byName(d.actor)]), 'No dips recorded yet')]),
+        table('Dip history', ['Time (PKT)', 'Tank', `Measured (${U})`, `Book (${U})`, `Difference (${U})`, 'By', 'Dip (cm)', 'Reason'], ops.dips.map(d => [when(d.created_at), d.item, qty(d.measured), qty(d.book), vr(d.measured - d.book), byName(d.actor), d.mm == null ? '-' : d.mm / 10, d.note || '-']), 'No dips recorded yet')]),
       ...(me.owner && unit.kind !== 'lube' ? [form('Meter reset or replacement', [select('id', 'Nozzle', data.nozzles), input('value', `New meter reading (${U})`), input('text', 'Reason', 'text')], v => send('reset', v, n(v.value, 1000)), 'Save reset'),
         table('Meter resets', ['Time (PKT)', 'Nozzle', `Old (${U})`, `New (${U})`, 'Reason', 'By'], ops.resets.map(x => [when(x.created_at), x.name, qty(x.old_reading), qty(x.new_reading), x.reason, byName(x.actor)]), 'No meter resets yet')] : []),
       pick,

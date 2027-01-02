@@ -12,7 +12,8 @@ import (
 
 const opsSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'sales',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id,s.created_at,s.actor,s.total,s.refunded,s.discount,s.account,s.customer_id IS NOT NULL udhaar,(SELECT json_agg(json_build_object('item',l.item_id,'name',i.name,'left',l.qty-l.returned)) FROM sale_lines l JOIN items i ON i.id=l.item_id WHERE l.sale_id=s.id) lines FROM sales s WHERE s.unit_id=$1 ORDER BY s.created_at DESC LIMIT 50) x),
- 'dips',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT d.created_at,i.name item,d.measured,d.book,d.actor FROM dips d JOIN items i ON i.id=d.item_id WHERE d.unit_id=$1 ORDER BY d.id DESC LIMIT 60) x),
+ 'charts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT item_id,mm,qty FROM dip_charts WHERE unit_id=$1 ORDER BY item_id,mm) x),
+ 'dips',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT d.created_at,i.name item,d.measured,d.book,d.actor,d.mm,d.note FROM dips d JOIN items i ON i.id=d.item_id WHERE d.unit_id=$1 ORDER BY d.id DESC LIMIT 60) x),
  'resets',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT r.created_at,n.name,r.old_reading,r.new_reading,r.reason,r.actor FROM meter_resets r JOIN nozzles n ON n.id=r.nozzle_id WHERE r.unit_id=$1 ORDER BY r.id DESC LIMIT 60) x),
  'attendance',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.name,count(*) FILTER(WHERE a.status='present') present,count(*) FILTER(WHERE a.status='late') late,count(*) FILTER(WHERE a.status='absent') absent,count(*) FILTER(WHERE a.status='half_day') half,count(*) FILTER(WHERE a.status='leave') leave
    FROM attendance a JOIN parties p ON p.id=a.staff_id WHERE a.unit_id=$1 AND date_trunc('month',a.day)=date_trunc('month',(now() AT TIME ZONE 'Asia/Karachi')::date) GROUP BY p.id ORDER BY p.name) x),
@@ -34,10 +35,12 @@ func Ops(w http.ResponseWriter, r *http.Request) {
 		Day    string  `json:"day"`
 		Sale   app.POS `json:"sale"`
 		Ref    string  `json:"ref"`
+		Mm     int64   `json:"mm"`
+		Points []point `json:"points"`
 	}
 	if r.Method == http.MethodGet {
 		q.Unit, _ = strconv.ParseInt(r.URL.Query().Get("unit"), 10, 64)
-	} else if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) != nil {
+	} else if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&q) != nil {
 		app.Fail(w, 400, "invalid request")
 		return
 	}
@@ -94,11 +97,38 @@ func Ops(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Text = strings.TrimSpace(q.Text)
+	if q.Action == "chart" || (q.Action == "dip" && q.Mm > 0) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			app.Internal(w, err)
+			return
+		}
+		defer tx.Rollback()
+		if q.Action == "chart" {
+			err = saveChart(ctx, tx, q.Unit, q.ID, q.Points)
+		} else {
+			err = chartDip(ctx, tx, q.Unit, q.ID, q.Mm, q.Text, who.Name)
+		}
+		if err != nil {
+			app.Fail(w, 422, err.Error())
+			return
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO audit(unit_id,actor,detail) VALUES($1,$2,$3)`, q.Unit, who.Name, q.Action+" #"+strconv.FormatInt(q.ID, 10))
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			app.Internal(w, err)
+			return
+		}
+		app.JSON(w, 201, map[string]bool{"ok": true})
+		return
+	}
 	var query string
 	var args []any
 	switch {
 	case q.Action == "dip" && q.Value >= 0: // records variance, never edits book stock
-		query, args = `INSERT INTO dips(unit_id,item_id,measured,book,actor) SELECT unit_id,id,$3,stock,$4 FROM items WHERE unit_id=$1 AND id=$2 AND stock IS NOT NULL AND (capacity IS NULL OR $3<=capacity)`, []any{q.Unit, q.ID, q.Value, who.Name}
+		query, args = `INSERT INTO dips(unit_id,item_id,measured,book,actor) SELECT unit_id,id,$3,stock,$4 FROM items WHERE unit_id=$1 AND id=$2 AND stock IS NOT NULL AND (capacity IS NULL OR $3<=capacity) AND NOT EXISTS(SELECT 1 FROM dip_charts WHERE item_id=$2)`, []any{q.Unit, q.ID, q.Value, who.Name}
 	case q.Action == "capacity" && q.Value > 0:
 		query, args = `UPDATE items SET capacity=$3 WHERE unit_id=$1 AND id=$2 AND (stock IS NULL OR stock<=$3)`, []any{q.Unit, q.ID, q.Value}
 	case q.Action == "reset" && q.Value >= 0 && len(q.Text) >= 3:

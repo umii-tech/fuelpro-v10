@@ -65,7 +65,7 @@ func Report(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := []string{`'stations',(SELECT coalesce(json_agg(s),'[]') FROM stations s WHERE org_id=$1)`,
 			`'units',(SELECT coalesce(json_agg(u),'[]') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`}
-		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "meter_resets", "staff_loans"} {
+		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "dip_charts", "meter_resets", "staff_loans"} {
 			// Table names come from this fixed list; secrets are stripped from every row.
 			parts = append(parts, `'`+t+`',(SELECT coalesce(json_agg(to_jsonb(x)-'pin_hash'-'fails'-'locked_until'),'[]') FROM `+t+` x JOIN units u ON u.id=x.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`)
 		}
@@ -120,6 +120,7 @@ var restoreOrder = []struct {
 	{"audit", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"attendance", "", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"dips", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, nil},
+	{"dip_charts", "", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, nil},
 	{"meter_resets", "id", map[string]string{"unit_id": "units.id", "nozzle_id": "nozzles.id"}, nil},
 	{"staff_loans", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 }
