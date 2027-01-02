@@ -29,3 +29,9 @@ aside,aside *{color:#f8fafc!important}
 aside a,aside button{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
 form label{clear:both!important}
 form input,form select,form textarea{margin-top:4px!important;margin-bottom:12px!important}
+/* strong P1: kill light, show labels, stack fields */
+.light .bg,.light .card,.light .glass,.light aside,.light nav{background:rgba(10,25,35,.72)!important;color:#f8fafc!important}
+.light .field{background:rgba(255,255,255,.09)!important;color:#fff!important}
+#nav button,.navitem{font-size:15px!important;color:#f8fafc!important;overflow:visible!important}
+#nav button span,.navitem span{display:inline!important;opacity:1!important;visibility:visible!important}
+.grid label,.grid input,.grid select{grid-column:1/-1!important}
