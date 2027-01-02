@@ -96,16 +96,16 @@ function oilCard() {
   else api('oil').then(rows => { oil = rows; draw(); }).catch(e => box.replaceChildren(el('p', {textContent: 'World oil prices: ' + e.message})));
   return box;
 }
-async function request(path, body) {
-  const send = () => fetch('/api/' + path, {signal: AbortSignal.timeout(15000), method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || ''}, body: body && JSON.stringify(body)});
+async function request(path, body, extra) {
+  const send = () => fetch('/api/' + path, {signal: AbortSignal.timeout(15000), method: body ? 'POST' : 'GET', headers: {'X-App-Key': token || '', ...extra}, body: body && JSON.stringify(body)});
   let r;
-  try { r = await send(); } catch (e) { throw Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'request timed out, check your signal' : 'could not reach the server, check your signal'); }
+  try { r = await send(); } catch (e) { throw Object.assign(Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'request timed out, check your signal' : 'could not reach the server, check your signal'), {net: true}); }
   if (!body && r.status >= 500) r = await send();
   const d = await r.json().catch(() => ({}));
   // 46. A 402 means the business is read-only (expired or suspended). The server says which,
   // and the screen reacts at once: banner on, every Save off, until a later call clears it.
   if (r.status === 402 && d && typeof d === 'object') { me.expired = !!d.expired; me.suspended = !!d.suspended; me.readonly = true; readonlyChanged(); }
-  if (!r.ok) throw Error(d.error || 'Request failed');
+  if (!r.ok) throw Object.assign(Error(d.error || 'Request failed'), {status: r.status});
   if (body) { for (const k of Object.keys(cache)) delete cache[k]; stationCopy = {}; } // a save makes every cached screen stale
   return d;
 }
@@ -159,6 +159,7 @@ function form(title, fields, save, press = 'Save') {
     let note;
     try { note = await save(Object.fromEntries(new FormData(f)), f); } // the server acknowledged the save
     catch (err) { fail(f, err.message); button.disabled = false; button.classList.remove('busy'); return; }
+    if (note?.queued) { render(); show('Phone mein save ho gayi. Abhi server par NAHI gayi.'); return; }
     // 46. One refresh (the business list and the screen arrive in the same parallel round, see refresh()).
     try { await refresh(); show(typeof note === 'string' ? note : 'Saved'); }
     catch (err) { show(`Saved${typeof note === 'string' ? ': ' + note : ''}, but the screen could not refresh: ${err.message}`, true); }
@@ -346,11 +347,21 @@ const pages = {
       select('shift_type', 'Shift', ['morning', 'evening', 'night'].map(x => ({id: x, name: x})), 'morning'), input('date', 'Shift date', 'date', true, day()), input('reason', 'Reason, only for an old date', 'text', false)], async (v, f) => {
       const sold = lube ? 0 : data.nozzles.reduce((t, z) => t + n(v['c' + z.id], 1000) - z.reading - n(v['t' + z.id], 1000), 0);
       if (!await ask('Review shift', [`${dmy(v.date)}, ${nice(v.shift_type)} shift`, `Sold: ${qty(sold)} ${u}`], {label: press, rows: (shift.oninput(), hisab(live))})) throw Error('Not submitted. Check the entries.');
-      const r = await api('shifts', {note: v.note, head: v.head, id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
+      if (queued().some(q => q.body.unit === unit.id)) throw Error('Pehle wali pending shift bhejein ya radd karein, phir nayi shift save karein.');
+      const body = {note: v.note, head: v.head, id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
         lines: lube ? [] : data.nozzles.map(z => ({nozzle_id: z.id, opening: z.reading, closing: n(v['c' + z.id], 1000), test: n(v['t' + z.id], 1000)})),
         items: [],
         float: n(v.float, 100), bank: n(v.bank, 100), bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
-        credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')});
+        credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')};
+      let r;
+      try { r = await api('shifts', body); }
+      catch (e) {
+        if (!e.net && !(e.status >= 500)) throw e;
+        const t = totals(live);
+        keep([...queued(), {body, rates: body.lines.map(l => `${l.nozzle_id}:${data.nozzles.find(z => z.id === l.nozzle_id).price}`).join(','), at: Date.now(), sale: t.sale, counted: body.counted, staff: of('staff').find(p => p.id === body.staff_id)?.name || me.name}]);
+        saleId = crypto.randomUUID();
+        return {queued: true};
+      }
       saleId = crypto.randomUUID();
       return r.pending ? 'Sent to the manager for approval' : `Settled. Sales ${rs(r.sales)}, variance ${rs(r.variance)}`;
     }, press);
@@ -362,13 +373,16 @@ const pages = {
       // 1. A closing below the opening, or a test above what was sold, can never be saved.
       const bad = lube ? [] : data.nozzles.flatMap(z => { const c = n(v['c' + z.id], 1000), t = n(v['t' + z.id], 1000); return c < z.reading ? [`${z.name}: closing ${qty(c)} ${u} is below the opening ${qty(z.reading)} ${u}`] : t > c - z.reading ? [`${z.name}: test ${qty(t)} ${u} is more than the ${qty(c - z.reading)} ${u} sold`] : []; });
       for (const [k, label] of [['bank', 'bank'], ['digital', 'digital']]) if (n(v[k], 100) > 0 && !v[k + '_id']) bad.push(accountsOf(k).length ? `Choose which ${label} account received the money` : `Ask the owner to add a ${label} account under Accounts first`);
+      // A future or too old shift date is warned here; the server refuses it as well.
+      const late = !v.date ? 'Enter the shift date as dd/mm/yyyy' : v.date > day() ? `Shift date ${dmy(v.date)} is in the future: choose today or an earlier day` : v.date < day(31) ? 'Shift date is older than 31 days' : '';
+      if (late) bad.unshift(late);
       // Rows with an amount but no name are not counted anywhere; say so.
       const unnamed = ['u', 'r', 's'].reduce((t, k) => t + [...shift.querySelectorAll('.' + k)].filter(row => n(row.querySelector('input').value, 100) > 0 && !Number(row.querySelector('select').value)).length, 0);
       live = {...i, bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0)};
       const t = totals(i), tone = t.variance === 0 ? 'good' : t.variance < 0 ? 'short' : 'over';
       shift.querySelector('button.btn').disabled = !v.staff || !!bad.length; // no salesman, or a wrong reading: Save stays off, reason below
       sticky.replaceChildren(el('span', {textContent: `${qty(litres(i))} ${u} · Sale ${rs(t.sale)} · Expected ${rs(t.expected)}`}),
-        el('b', {className: v.counted && v.staff && !bad.length ? tone : '', textContent: !v.staff ? 'Choose the salesman running this shift, then fill the rest' : bad.length ? bad[0] : v.counted ? `Counted ${rs(i.counted)} · ${t.variance === 0 ? 'Balanced' : t.variance < 0 ? 'Short' : 'Excess'} ${rs(Math.abs(t.variance))}` : 'Count cash to see variance'}),
+        el('b', {className: v.counted && v.staff && !bad.length ? tone : '', textContent: !v.staff && !late ? 'Choose the salesman running this shift, then fill the rest' : bad.length ? bad[0] : v.counted ? `Counted ${rs(i.counted)} · ${t.variance === 0 ? 'Balanced' : t.variance < 0 ? 'Short' : 'Excess'} ${rs(Math.abs(t.variance))}` : 'Count cash to see variance'}),
         ...(unnamed ? [el('small', {className: 'short', textContent: `${unnamed} row(s) have an amount without a name: not counted, choose the name or clear it`})] : []));
     };
     shift.oninput();
@@ -850,9 +864,48 @@ function render() {
   // is sent) and the licence console belongs to the platform owner; everything else is locked.
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}),
-    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...kids); // the heading first, then the banner
+    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...kids); // the heading first, then the banner
   if (me.readonly) lockView();
 }
+// ---- Offline shifts: kept on this phone until the server accepts them ----
+const queueKey = () => 'offq:' + (me.owner ? me.name : me.staff);
+const queued = () => { try { return JSON.parse(localStorage.getItem(queueKey()) || '[]'); } catch { return []; } };
+// A failed write must be reported: the salesman would otherwise believe the shift is kept.
+function keep(list) { try { localStorage.setItem(queueKey(), JSON.stringify(list)); } catch { throw Error('Phone mein save nahi ho saki. Entry likh kar rakhein.'); } }
+let sending = false;
+async function sendQueued(force) {
+  if (sending || !me || !token || !navigator.onLine) return;
+  sending = true;
+  let sent = 0;
+  for (const q of queued()) {
+    if (q.error && force !== q.body.id) continue; // a conflict waits for a person
+    let error = '';
+    const body = {...q.body};
+    if (body.date < day() && !body.reason) body.reason = 'offline entry, sent later';
+    try { await request('shifts', body, {'X-Retry': '1', 'X-Rates': q.rates}); sent++; }
+    catch (e) {
+      if (e.net || e.status >= 500 || e.status === 401 || e.status === 402) break; // try again later
+      error = e.message;
+    }
+    keep(queued().flatMap(x => x.body.id !== q.body.id ? [x] : error ? [{...x, error}] : []));
+    if (error) { await refresh().catch(() => {}); render(); } // the card shows the server's present readings
+  }
+  sending = false;
+  if (sent) { await refresh().catch(() => {}); render(); show(`${sent} offline shift server par post ho gayi`); }
+}
+function queueCard() {
+  return queued().filter(q => q.body.unit === unit?.id).map(q => el('div', {className: 'card space-y-2', role: 'status'},
+    el('h3', {className: 'font-bold', textContent: q.error ? 'Takrao: shift post nahi hui' : 'Pending: server par nahi gayi'}),
+    el('p', {textContent: `${dmy(q.body.date)} ${nice(q.body.shift_type)} · ${q.staff} · Sale ${rs(q.sale)} · Counted ${rs(q.counted)}`}),
+    ...q.body.lines.map(l => { const z = data.nozzles?.find(n => n.id === l.nozzle_id); return el('p', {textContent: `${z?.name || 'Nozzle'}: phone ${qty(l.opening)} se ${qty(l.closing)}${q.error && z ? `, server opening ${qty(z.reading)}` : ''}`}); }),
+    ...(q.error ? [el('p', {className: 'short', textContent: q.error})] : []),
+    el('div', {className: 'flex gap-2'}, el('button', {type: 'button', className: 'btn', textContent: 'Dobara bhejo', onclick: () => sendQueued(q.body.id)}),
+      el('button', {type: 'button', className: 'btn-bad', textContent: 'Radd karo', onclick: async () => {
+        if (await ask('Pending shift radd karein?', ['Yeh entry phone se mit jayegi aur server par nahi jayegi.'], {label: 'Radd karo', tone: 'btn-bad'})) { keep(queued().filter(x => x.body.id !== q.body.id)); render(); }
+      }}))));
+}
+window.addEventListener('online', () => sendQueued());
+setInterval(() => sendQueued(), 30000);
 // ---- 46. Read-only: the subscription expired, or the platform owner suspended the business ----
 const readonlyNote = () => me.suspended ? 'This business is suspended: view only, nothing can be saved. Call 0316-8432329.' : 'Subscription expired: view only, nothing can be saved. Send a payment request under Subscription.';
 function readonlyBanner() {
@@ -929,8 +982,7 @@ function credit() {
 }
 // P0-03: the skeleton names the business being loaded, so old data is never mistaken for the new one.
 const skeleton = label => $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: label, role: 'status'}),
-  ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))),
-  el('div', {className: 'powered'}, el('img', {src: '/img/icon-192.png?v=46.1', alt: '', width: 40, height: 40}), el('span', {textContent: 'Powered by Umar Ali · 0316-8432329 · Pump-Nigran v46'})));
+  ...[1, 2, 3].map(() => el('div', {className: 'card skeleton'}, el('span', {className: 'spin', role: 'status', ariaLabel: 'Loading'}))));
 const thisMonth = () => new Date().toLocaleDateString('en-GB', {month: 'long', year: 'numeric', timeZone: 'Asia/Karachi'});
 function go(p, push = true) {
   page = p; profile = 0;
@@ -1006,7 +1058,7 @@ async function warm(u) {
   if (warming === u) warming = null;
 }
 async function loadMe() { meFresh = true; applyMe(await api('state')); }
-async function enter() { await loadMe(); watchNotices(); page = names().includes(fromHash()) ? fromHash() : page || 'Dashboard'; $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page, false); } // opened at a deep link: that is the first screen, so no Back arrow yet
+async function enter() { await loadMe(); watchNotices(); page = names().includes(fromHash()) ? fromHash() : page || 'Dashboard'; $('#msg').replaceChildren(); sessionStorage.setItem('t', token); $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#bottom').classList.remove('hidden'); go(page, false); sendQueued(); } // opened at a deep link: that is the first screen, so no Back arrow yet
 // Notices: checked every 30 seconds while the app is on screen. "Read" is remembered on this device.
 let notices = [], seen, watching, audio;
 const store = {get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }};
@@ -1062,7 +1114,8 @@ $('#menu').onclick = openMenu;
 $('#back').onclick = () => history.back();
 // The phone's Back button returns to the previous screen without reloading.
 let depth = 0;
-window.addEventListener('popstate', () => { depth = Math.max(0, depth - 1); const p = fromHash(); if (p && names().includes(p) && p !== page) go(p, false); else if (!p) go('Dashboard', false); $('#back')?.classList.toggle('hidden', depth < 1); });
+window.addEventListener('popstate', () => { if (!me) return; // sign-in screen: nothing to navigate
+  depth = Math.max(0, depth - 1); const p = fromHash(); if (p && names().includes(p) && p !== page) go(p, false); else if (!p) go('Dashboard', false); $('#back')?.classList.toggle('hidden', depth < 1); });
 document.querySelectorAll('.theme').forEach(b => b.onclick = theme);
 $('#out').onclick = async () => { await fetch('/api/login', {method: 'DELETE', headers: {'X-App-Key': token}}).catch(() => {}); sessionStorage.clear(); location.reload(); };
 $('#unit').onchange = e => { unit = me.units.find(u => u.id == e.target.value); sessionStorage.setItem('u', unit.id); saleId = crypto.randomUUID(); purchaseId = crypto.randomUUID();

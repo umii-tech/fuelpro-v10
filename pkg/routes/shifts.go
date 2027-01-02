@@ -2,6 +2,7 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -45,6 +46,20 @@ func Shifts(w http.ResponseWriter, r *http.Request) {
 		app.Fail(w, 422, "choose which digital account received the digital amount")
 		return
 	}
+	// An entry kept on the phone while offline is sent with X-Retry. If the first try did reach
+	// the server it is reported as saved, never posted a second time.
+	retry := r.Header.Get("X-Retry") == "1"
+	if retry {
+		var seen bool
+		if err := db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM shifts WHERE id=$1 AND unit_id=$2 UNION ALL SELECT 1 FROM pending WHERE id=$1 AND unit_id=$2)`, in.ID, in.Unit).Scan(&seen); err != nil {
+			app.Internal(w, err)
+			return
+		}
+		if seen {
+			app.JSON(w, 200, map[string]bool{"duplicate": true})
+			return
+		}
+	}
 	old, err := app.Backdated(in.Date, time.Now())
 	if err != nil {
 		app.Fail(w, 422, err.Error())
@@ -64,6 +79,18 @@ func Shifts(w http.ResponseWriter, r *http.Request) {
 	if err = app.Snapshot(ctx, tx, &in); err != nil {
 		app.Fail(w, 422, err.Error())
 		return
+	}
+	// The cash was taken at the rate shown on the phone. A changed rate is a conflict, not a
+	// silent recalculation.
+	if retry {
+		var rates []string
+		for _, l := range in.Lines {
+			rates = append(rates, fmt.Sprintf("%d:%d", l.NozzleID, l.Price))
+		}
+		if strings.Join(rates, ",") != r.Header.Get("X-Rates") {
+			app.Fail(w, 409, "the rate changed after this entry was made")
+			return
+		}
 	}
 	out := map[string]any{}
 	if !who.Manages(in.Unit) || (old && !who.Owner) {

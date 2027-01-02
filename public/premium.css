@@ -198,3 +198,8 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px;font-variant-numer
 /* 46. The chart is drawn at the real card width (capped on a desktop), never scaled down */
 .chart{width:100%;display:flex;justify-content:center}
 .chart svg{display:block;max-width:none;height:auto}
+
+/* 46.1: narrow headers */
+@media (max-width:360px){.top{display:flex;flex-direction:column;gap:8px}.top #unit{width:100%;max-width:none}.auth-hero h2{font-size:1.25rem;white-space:nowrap}.auth-hero img{width:72px;height:72px}}
+@media (min-width:768px){.top .brand-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.top .brand-row .brand{grid-column:1/-1}.top .brand-row #menu{display:none}}
+@media (min-width:768px){.top .brand-row:has(#back.hidden) #out{grid-column:1/-1}}
