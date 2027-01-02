@@ -191,7 +191,7 @@ const vr = v => el('span', {className: v < 0 ? 'short' : '', textContent: rs(v)}
 const byName = v => v && v.includes('@') ? 'Owner' : v; // never show a login email as a person
 const stats = pairs => {
   const detail = el('div');
-  const card = ([k, v, rows]) => ro(el(rows ? 'button' : 'div', {className: 'card text-left', ...(rows ? {type: 'button', 'aria-label': `${nice(k)}: show the rows`, onclick: () => { detail.replaceChildren(table(k, ...rows())); detail.scrollIntoView({block: 'nearest'}); }} : {})},
+  const card = ([k, v, rows]) => ro(el(rows ? 'button' : 'div', {className: 'card text-left' + (/loss|short/i.test(k) ? ' bad' : ''), ...(rows ? {type: 'button', 'aria-label': `${nice(k)}: show the rows`, onclick: () => { detail.replaceChildren(table(k, ...rows())); detail.scrollIntoView({block: 'nearest'}); }} : {})},
     el('p', {textContent: nice(k)}), el('p', {className: 'text-xl font-bold break-words', textContent: v}), ...(rows ? [el('small', {className: 'drill', textContent: 'Show rows'})] : [])));
   return el('div', {className: 'space-y-3'}, el('div', {className: 'kpis grid grid-cols-2 lg:grid-cols-4 gap-3'}, ...pairs.filter(c => !(unit?.kind === 'lube' && String(c[0]).startsWith('Sales, last'))).map(card)), detail);
 };
@@ -246,7 +246,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.11', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.13', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -821,7 +821,8 @@ function saveCsv(name, heads, rows) {
 const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sales', 'Variance', 'Reversed'], data.shifts.map(s => [when(s.created_at), s.staff, byName(s.entered_by), s.sales / 100, s.variance / 100, s.reversed ? 'yes' : '']));
 function table(title, heads, rows, empty = 'Nothing here yet', action) {
   heads = heads.map(h => h === 'Time' ? 'Time (PKT)' : h);
-  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { const td = el(tag, {className: 'p-2 text-left'}, nice(c)); td.dataset.label = heads[i]; return td; }));
+  const tr = (cells, tag) => el('tr', {className: 'border-b border-white/20'}, ...cells.map((c, i) => { // Money columns are right aligned, the heading included.
+    const money = /^[-−+]?\s?Rs\.?\s?[-−]?[\d,.]+$/.test(String((rows[0] || [])[i] ?? '')); const td = el(tag, {className: 'p-2 text-left' + (money ? ' num' : '')}, nice(c)); td.dataset.label = heads[i]; return td; }));
   return el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: title}),
     rows.length ? el('div', {}, el('table', {className: 'stack w-full text-sm'}, tr(heads, 'th'), ...rows.map(r => tr(r, 'td')))) : emptyState(empty),
     ...(action ? [action] : []));
@@ -958,7 +959,8 @@ function render() {
   // 46. The subscription page must stay usable while read-only (that is where a payment request
   // is sent) and the licence console belongs to the platform owner; everything else is locked.
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
-  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}),
+  $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || page}),
+    ...(unit && !['Subscription', 'Licence Manager', 'Owner dashboard'].includes(page) ? [el('p', {className: 'station-sub', textContent: `${unit.station}: ${KINDS[unit.kind][0]}`})] : []),
     ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...(unit && unit.kind !== 'lube' && ['Dashboard', 'Shift Wizard'].includes(page) ? [rateCard()] : []), ...kids); // the heading first, then the banner
   for (const x of $('#view').querySelectorAll(':scope > details > summary')) if (open.includes(x.textContent)) x.parentElement.open = true;
   if (me.readonly) lockView();

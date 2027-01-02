@@ -247,3 +247,19 @@ html:not(.light) #view details>summary{background:linear-gradient(160deg,#112244
 #view .short-case details{margin-top:8px}
 #view .short-case details>summary{margin-bottom:0}
 #view .short-case details>form.card{margin-top:8px;box-shadow:none;background:transparent}
+
+/* v47.12: thin themed scrollbar in the menu, and desktop forms that are not screen wide. */
+#nav,.drawer,#nav *{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.4) transparent}
+#nav{padding-bottom:3rem}
+@media (min-width:900px){
+  #view form.card,#view details>.card,#view details>form{max-width:34rem}
+  #view input:not([type=checkbox]):not([type=radio]),#view select{max-width:32rem}
+}
+
+.station-sub{font-size:.85rem;opacity:.65;margin-top:-.35rem}
+@media (min-width:700px){#view table .num{text-align:right;font-variant-numeric:tabular-nums}}
+/* A loss or a short is red, never green. An excess is amber on every screen. */
+.kpis>.card.bad p+p{color:#f87171!important}
+.light .kpis>.card.bad p+p{color:#b91c1c!important}
+.calc .over>*,.shift-figures .over{color:#fcd34d}
+.light .calc .over>*,.light .shift-figures .over{color:#92400e}
