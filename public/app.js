@@ -570,8 +570,13 @@ const pages = {
     };
     const file = el('input', {type: 'file', accept: '.csv,.txt', className: 'field', onchange: async () => { if (file.files[0]) { area.value = await file.files[0].text(); preview(); } }});
     area.oninput = preview;
+    // Show the saved chart, so that an edit starts from it and not from an empty box.
+    const load = id => { area.value = chartOf(Number(id)).map(p => `${p.mm / 10}, ${p.qty / 1000}`).join('\n'); preview(); };
     const chart = form('Tank dip chart (optional)', [select('id', 'Tank', tanks), el('label', {className: 'block'}, 'CSV file', file), el('label', {className: 'block'}, 'Or paste from Excel: cm and litres', area), note,
       el('small', {textContent: 'Saving replaces this tank’s chart. Saving an empty box removes it.'})], v => manageOps({action: 'chart', id: Number(v.id), points: parse()}), 'Save chart');
+    const tank = chart.querySelector('select');
+    tank.addEventListener('change', () => load(tank.value));
+    load(tank.value);
     // 15. Attendance: one line per staff member for the chosen day; the grid below keeps two weeks.
     const STATUS = [['present', 'P'], ['late', 'L'], ['half_day', 'H'], ['absent', 'A'], ['leave', 'V']];
     const dayBox = ro(dateField('day', 'Day', true, attDay)); // choosing a day only reads
@@ -594,7 +599,7 @@ const pages = {
     const pick = el('div', {className: 'card'}, el('h3', {className: 'font-bold', textContent: 'Mark attendance'}), dayBox, grid);
     return [...(unit.kind === 'cng' ? [] : [dip, chart,
         form('Tank capacity', [select('id', 'Tank', tanks), input('value', `Capacity (${U})`)], v => send('capacity', v, n(v.value, 1000)), 'Save capacity'),
-        table('Dip history', ['Time (PKT)', 'Tank', `Measured (${U})`, `Book (${U})`, `Difference (${U})`, 'By', 'Dip (cm)', 'Reason'], ops.dips.map(d => [when(d.created_at), d.item, qty(d.measured), qty(d.book), vr(d.measured - d.book), byName(d.actor), d.mm == null ? '-' : d.mm / 10, d.note || '-']), 'No dips recorded yet')]),
+        table('Dip history', ['Time (PKT)', 'Tank', `Measured (${U})`, `Book (${U})`, `Difference (${U})`, 'By', 'Dip (cm)', 'Reason'], ops.dips.map(d => [when(d.created_at), d.item, qty(d.measured), qty(d.book), qty(d.measured - d.book), byName(d.actor), d.mm == null ? '-' : d.mm / 10, d.note || '-']), 'No dips recorded yet')]),
       ...(me.owner && unit.kind !== 'lube' ? [form('Meter reset or replacement', [select('id', 'Nozzle', data.nozzles), input('value', `New meter reading (${U})`), input('text', 'Reason', 'text')], v => send('reset', v, n(v.value, 1000)), 'Save reset'),
         table('Meter resets', ['Time (PKT)', 'Nozzle', `Old (${U})`, `New (${U})`, 'Reason', 'By'], ops.resets.map(x => [when(x.created_at), x.name, qty(x.old_reading), qty(x.new_reading), x.reason, byName(x.actor)]), 'No meter resets yet')] : []),
       pick,
@@ -906,7 +911,7 @@ function render() {
 let rates = {};
 function rateCard() {
   const u = unit.id, box = el('div', {className: 'card space-y-2'});
-  const act = async body => { try { await api('rate', {unit: u, ...body}); await refresh(); render(); show('Saved'); } catch (e) { show(e.message, true); } };
+  const act = async body => { try { await api('rate', {unit: u, ...body}); rates = await api('rate?unit=' + u); await refresh(); render(); show('Saved'); } catch (e) { show(e.message, true); } };
   const btn = (text, fn, cls = 'btn') => el('button', {type: 'button', className: cls, textContent: text, onclick: fn});
   const draw = () => {
     if (rates.unit_id !== u) return;

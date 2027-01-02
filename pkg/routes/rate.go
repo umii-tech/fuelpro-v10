@@ -74,7 +74,7 @@ func Rate(w http.ResponseWriter, r *http.Request) {
 			fail("check product, rate and time; only one change can be open per product")
 			return
 		}
-		detail = fmt.Sprintf("Scheduled rate %d at %s", q.Price, q.At)
+		detail = fmt.Sprintf("Scheduled rate Rs %.2f at %s", float64(q.Price)/100, q.At)
 	case "cancel":
 		res, e := tx.ExecContext(ctx, `UPDATE rate_changes SET status='cancelled' WHERE id=$1 AND unit_id=$2 AND status='scheduled'`, id, q.Unit)
 		if e != nil {
@@ -124,7 +124,7 @@ func Rate(w http.ResponseWriter, r *http.Request) {
 				app.Internal(w, e)
 				return
 			}
-			detail += fmt.Sprintf(" nozzle %d=%d;", n[0], v)
+			detail += fmt.Sprintf(" nozzle %d=%.3f;", n[0], float64(v)/1000)
 		}
 		if _, e = tx.ExecContext(ctx, `UPDATE rate_changes SET status='read',read_by=$2,late_reason=$3,changed_at=coalesce(CASE WHEN $4 THEN nullif($5,'')::timestamp AT TIME ZONE 'Asia/Karachi' END,now()) WHERE id=$1`, id, who.Name, q.Reason, owner, q.At); e != nil {
 			fail("check the change time")
@@ -140,7 +140,7 @@ func Rate(w http.ResponseWriter, r *http.Request) {
 		if _, err = tx.ExecContext(ctx, `SELECT set_config('app.ratechange','1',true),set_config('app.actor',$1,true)`, who.Name); err == nil {
 			_, err = tx.ExecContext(ctx, `UPDATE items SET price=$1 WHERE id=$2`, price, item)
 		}
-		detail = fmt.Sprintf("Approved, rate is now %d", price)
+		detail = fmt.Sprintf("Approved, rate is now Rs %.2f", float64(price)/100)
 	case "back":
 		res, e := tx.ExecContext(ctx, `UPDATE rate_changes SET status='scheduled',changed_at=NULL,read_by=NULL WHERE id=$1 AND unit_id=$2 AND status='read'`, id, q.Unit)
 		if e != nil {

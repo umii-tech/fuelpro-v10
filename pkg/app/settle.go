@@ -108,6 +108,26 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 				WHERE $5::int=0 OR EXISTS(SELECT 1 FROM bank_accounts WHERE id=$5::int AND unit_id=$1 AND type=$2::text)`, in.Unit, m.kind, m.amount, in.ID, m.id)
 		}
 	}
+	// A short receipt stays in transit as disputed. Nothing is charged to any staff ledger here.
+	for _, r := range in.Receipts {
+		run("handover is not pending for this salesman", `UPDATE cash_moves SET received_amount=$1::bigint,status=CASE WHEN amount=$1::bigint THEN 'confirmed' ELSE 'disputed' END,to_shift=$2,confirmed_by=$3,confirmed_at=now() WHERE id=$4 AND unit_id=$5 AND to_staff=$6 AND type='handover' AND status='pending'`, r.Received, in.ID, actor, r.MoveID, in.Unit, in.StaffID)
+		if r.Received > 0 {
+			run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref,move_id) VALUES($1,'transit',$2,'handover received',$3,$4)`, in.Unit, -r.Received, in.ID, r.MoveID)
+		}
+	}
+	run("confirm or dispute the pending handover first", `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM cash_moves WHERE unit_id=$1 AND to_staff=$2 AND type='handover' AND status='pending')`, in.Unit, in.StaffID)
+	account := map[string]string{"handover": "transit", "owner_advance": "advance", "purchase_advance": "advance", "owner_drawing": "drawing", "bank_deposit": "bank"}
+	for _, m := range in.Moves {
+		if failed != nil {
+			break
+		}
+		var id int64
+		if e := tx.QueryRowContext(ctx, `INSERT INTO cash_moves(unit_id,client_id,type,amount,from_staff,to_staff,recipient_name,bank_account_id,from_shift,purpose,created_by) VALUES($1,$2,$3,$4,$5,NULLIF($6::int,0),$7,NULLIF($8::int,0),$9,$10,$11) RETURNING id`, in.Unit, m.ClientID, m.Type, m.Amount, in.StaffID, m.ToStaff, m.Recipient, m.BankID, in.ID, m.Purpose, actor).Scan(&id); e != nil {
+			failed = errors.New("cash movement rejected or already saved")
+			break
+		}
+		run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref,move_id,sub_id) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7::int,0))`, in.Unit, account[m.Type], m.Amount, m.Type, in.ID, id, m.BankID)
+	}
 	shiftType := in.ShiftType
 	if shiftType == "" {
 		shiftType = "morning"

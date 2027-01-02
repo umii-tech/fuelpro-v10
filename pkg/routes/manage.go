@@ -223,7 +223,8 @@ func Manage(w http.ResponseWriter, r *http.Request) {
 		query, args = `INSERT INTO parties(unit_id,type,name,phone) VALUES($1,$2,$3,$4)`, []any{q.Unit, q.Type, q.Name, q.Phone}
 	case "item": // same name again updates the price, not the stock
 		query = `INSERT INTO items(unit_id,name,price,stock,cost,reorder) SELECT id,$2,$3,CASE WHEN kind='cng' THEN NULL ELSE $4::bigint END,$5::bigint,$6::bigint FROM units WHERE id=$1
-			ON CONFLICT(unit_id,name) DO UPDATE SET price=EXCLUDED.price,cost=COALESCE(NULLIF(EXCLUDED.cost,0),items.cost),reorder=EXCLUDED.reorder`
+			ON CONFLICT(unit_id,name) DO UPDATE SET price=EXCLUDED.price,cost=COALESCE(NULLIF(EXCLUDED.cost,0),items.cost),reorder=EXCLUDED.reorder
+			WHERE items.price=EXCLUDED.price OR NOT EXISTS(SELECT 1 FROM nozzles WHERE item_id=items.id)`
 		args = []any{q.Unit, q.Name, q.Price, q.Qty, q.Amount, q.Reorder}
 	case "nozzle":
 		query, args = `INSERT INTO nozzles(unit_id,item_id,name,reading) VALUES($1,$2,$3,$4)`, []any{q.Unit, q.Item, q.Name, q.Qty}

@@ -25,6 +25,23 @@ type Sale struct {
 	Price  int64 `json:"price"`
 }
 
+// Move is cash leaving the till that is neither a sale reduction nor an expense.
+type Move struct {
+	ClientID  string `json:"client_id"`
+	Type      string `json:"type"`
+	Amount    int64  `json:"amount"`
+	ToStaff   int64  `json:"to_staff"`
+	Recipient string `json:"recipient_name"`
+	BankID    int64  `json:"bank_account_id"`
+	Purpose   string `json:"purpose"`
+}
+
+// Receipt is a handover counted in by the receiver; Received may be zero.
+type Receipt struct {
+	MoveID   int64 `json:"move_id"`
+	Received int64 `json:"received"`
+}
+
 type Input struct {
 	ID         string  `json:"id"`
 	Unit       int64   `json:"unit"`
@@ -46,6 +63,8 @@ type Input struct {
 	Credits    []Entry `json:"credits"`
 	Recoveries []Entry `json:"recoveries"` // cash only
 	Payments   []Entry `json:"payments"`   // cash to suppliers
+	Moves      []Move    `json:"moves,omitempty"`
+	Receipts   []Receipt `json:"receipts,omitempty"`
 }
 
 func (in Input) Validate() error {
@@ -77,6 +96,20 @@ func (in Input) Validate() error {
 			vals = append(vals, e.Amount)
 		}
 	}
+	for _, m := range in.Moves {
+		switch m.Type {
+		case "handover", "owner_advance", "purchase_advance", "owner_drawing", "bank_deposit":
+		default:
+			return errors.New("unknown cash movement")
+		}
+		if m.Amount <= 0 || len(m.ClientID) < 8 {
+			return errors.New("check the cash movement")
+		}
+		vals = append(vals, m.Amount)
+	}
+	for _, r := range in.Receipts {
+		vals = append(vals, r.Received)
+	}
 	for _, v := range vals {
 		if v < 0 || v > max {
 			return errors.New("value out of range")
@@ -96,5 +129,12 @@ func Sum(es []Entry) (t int64) {
 }
 
 func Expected(in Input, sales int64) int64 {
-	return in.Float + sales + Sum(in.Recoveries) - Sum(in.Credits) - Sum(in.Payments) - in.Digital - in.Bank - in.Expense
+	var net int64
+	for _, r := range in.Receipts {
+		net += r.Received
+	}
+	for _, m := range in.Moves {
+		net -= m.Amount
+	}
+	return net + in.Float + sales + Sum(in.Recoveries) - Sum(in.Credits) - Sum(in.Payments) - in.Digital - in.Bank - in.Expense
 }

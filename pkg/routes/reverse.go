@@ -87,7 +87,17 @@ func Reverse(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,ref,sub_id) SELECT unit_id,account,-amount,'reversal',ref,sub_id FROM money WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
+	// The received amount is recorded once, so a receiving shift cannot be undone yet.
+	if len(in.Receipts) > 0 {
+		app.Fail(w, 409, "a shift that received a handover cannot be reversed yet")
+		return
+	}
+	// The database refuses this if the handover was received or the advance settled.
+	if _, err = tx.ExecContext(ctx, `UPDATE cash_moves SET status='reversed',reversed_by=$3,reversed_at=now(),reversal_reason=$4 WHERE unit_id=$1 AND from_shift=$2 AND status<>'reversed'`, q.Unit, q.ID, who.Name, q.Reason); err != nil {
+		app.Fail(w, 409, "reverse the handover receipt or advance settlement first")
+		return
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,ref,sub_id,move_id) SELECT unit_id,account,-amount,'reversal',ref,sub_id,move_id FROM money WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)
 	if err != nil {
 		app.Internal(w, err)
 		return

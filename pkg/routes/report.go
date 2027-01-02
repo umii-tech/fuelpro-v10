@@ -33,6 +33,7 @@ const reportSQL = `SELECT json_build_object('unit_id',$1::bigint,
   LEFT JOIN pending q ON q.id=x.id AND q.status='approved'
   LEFT JOIN audit a ON a.unit_id=x.unit_id AND a.created_at=x.reversed_at AND a.detail LIKE 'Shift reversed:%'
   WHERE x.unit_id=$1` + inRange + `) t),
+ 'moves',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.id,x.created_at,x.type,f.name sender,coalesce(r.name,x.recipient_name) receiver,x.amount,x.received_amount,move_outstanding(x) outstanding,x.status,x.from_shift,x.to_shift FROM cash_moves x JOIN parties f ON f.id=x.from_staff LEFT JOIN parties r ON r.id=x.to_staff WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
  'money',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,coalesce((SELECT name FROM bank_accounts b WHERE b.id=x.sub_id),x.account) account,x.note,x.amount FROM money x WHERE x.unit_id=$1 AND x.amount<>0` + inRange + ` ORDER BY x.created_at) t),
  'pl',(SELECT to_jsonb(t) FROM (SELECT
   (SELECT coalesce(round(sum(-qty::numeric*(price-cost))/1000),0) FROM movements x WHERE x.unit_id=$1 AND x.kind IN('sale','reversal') AND x.cost>0` + inRange + `) margin,
@@ -65,7 +66,7 @@ func Report(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := []string{`'stations',(SELECT coalesce(json_agg(s),'[]') FROM stations s WHERE org_id=$1)`,
 			`'units',(SELECT coalesce(json_agg(u),'[]') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`}
-		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "dip_charts", "meter_resets", "staff_loans"} {
+		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "cash_moves", "advance_settlements", "handover_resolutions", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "dip_charts", "meter_resets", "staff_loans"} {
 			// Table names come from this fixed list; secrets are stripped from every row.
 			parts = append(parts, `'`+t+`',(SELECT coalesce(json_agg(to_jsonb(x)-'pin_hash'-'fails'-'locked_until'),'[]') FROM `+t+` x JOIN units u ON u.id=x.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`)
 		}
@@ -113,7 +114,10 @@ var restoreOrder = []struct {
 	{"expenses", "id", map[string]string{"unit_id": "units.id"}, []string{"ref"}},
 	{"ledger", "id", map[string]string{"unit_id": "units.id", "party_id": "parties.id"}, []string{"shift_ref"}},
 	{"bank_accounts", "id", map[string]string{"unit_id": "units.id"}, nil},
-	{"money", "id", map[string]string{"unit_id": "units.id", "sub_id": "bank_accounts.id"}, []string{"ref"}},
+	{"cash_moves", "id", map[string]string{"unit_id": "units.id", "from_staff": "parties.id", "to_staff": "parties.id", "bank_account_id": "bank_accounts.id"}, []string{"from_shift", "to_shift"}},
+	{"advance_settlements", "id", map[string]string{"unit_id": "units.id", "move_id": "cash_moves.id"}, []string{"purchase_id"}},
+	{"handover_resolutions", "id", map[string]string{"unit_id": "units.id", "move_id": "cash_moves.id", "responsible_staff": "parties.id"}, nil},
+	{"money", "id", map[string]string{"unit_id": "units.id", "sub_id": "bank_accounts.id", "move_id": "cash_moves.id"}, []string{"ref"}},
 	{"payroll", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"movements", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, []string{"ref"}},
 	{"rate_history", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, nil},
