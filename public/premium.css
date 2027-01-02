@@ -203,3 +203,24 @@ table.grid{border-collapse:collapse;width:100%;font-size:13px;font-variant-numer
 @media (max-width:360px){.top{display:flex;flex-direction:column;gap:8px}.top #unit{width:100%;max-width:none}.auth-hero h2{font-size:1.25rem;white-space:nowrap}.auth-hero img{width:72px;height:72px}}
 @media (min-width:768px){.top .brand-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.top .brand-row .brand{grid-column:1/-1}.top .brand-row #menu{display:none}}
 @media (min-width:768px){.top .brand-row:has(#back.hidden) #out{grid-column:1/-1}}
+
+/* History: compact shift cards. Reversing is rare, so its button stays quiet. */
+.shift-card{display:grid;gap:.35rem;padding:.85rem 0}
+.shift-line{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.shift-time{font-size:.8rem;opacity:.65}
+.shift-figures{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.shift-figures p{display:grid;margin:0}
+.shift-figures span{font-size:.75rem;opacity:.65}
+.shift-figures b{font-size:1.05rem;font-variant-numeric:tabular-nums}
+.shift-figures .short{color:#f87171}.shift-figures .over{color:#34d399}
+.light .shift-figures .short{color:#b91c1c}.light .shift-figures .over{color:#047857}
+.shift-card button.shift-reverse{justify-self:end;width:auto;min-height:2.5rem;border-radius:.75rem;padding:.35rem .9rem;font-size:.85rem;background:transparent;border:1px solid #f87171;color:#f87171;box-shadow:none}
+.light .shift-card button.shift-reverse{border-color:#b91c1c;color:#b91c1c}
+
+/* Closed sections use the same surface as cards, so that a screen has one colour. */
+#view details>summary{display:block;width:100%;box-sizing:border-box;border-radius:16px;border:1px solid var(--line);padding:.85rem 1rem;margin-bottom:.5rem}
+html:not(.light) #view details>summary{background:linear-gradient(160deg,#112244,#0a1428);color:#fff}
+.light #view details>summary{background:#fff}
+#view details>summary::after{content:"+";float:right;opacity:.6}
+#view details[open]>summary::after{content:"−"}
+#view details>.card>h3:first-child,#view details>form>h3:first-child{display:none}

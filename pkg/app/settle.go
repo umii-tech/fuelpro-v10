@@ -111,6 +111,7 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 	// A short receipt stays in transit as disputed. Nothing is charged to any staff ledger here.
 	for _, r := range in.Receipts {
 		run("handover is not pending for this salesman", `UPDATE cash_moves SET received_amount=$1::bigint,status=CASE WHEN amount=$1::bigint THEN 'confirmed' ELSE 'disputed' END,to_shift=$2,confirmed_by=$3,confirmed_at=now() WHERE id=$4 AND unit_id=$5 AND to_staff=$6 AND type='handover' AND status='pending'`, r.Received, in.ID, actor, r.MoveID, in.Unit, in.StaffID)
+		run("save failed", `INSERT INTO audit(unit_id,staff_id,actor,detail) SELECT unit_id,to_staff,$2::text,'Cash movement #'||id||' received Rs '||round(received_amount/100.0,2)||' of Rs '||round(amount/100.0,2) FROM cash_moves WHERE id=$1`, r.MoveID, actor)
 		if r.Received > 0 {
 			run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref,move_id) VALUES($1,'transit',$2,'handover received',$3,$4)`, in.Unit, -r.Received, in.ID, r.MoveID)
 		}

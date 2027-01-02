@@ -55,6 +55,7 @@ function hisab(i) {
   const via = (label, id) => accountName(id) ? `${label} (${accountName(id)})` : label;
   return [['Sale', rs(t.sale)], ['+ Opening cash', rs(i.float || 0)], ['+ Recovery', rs(sum(i.recoveries))], ['− Udhaar', rs(sum(i.credits))],
     ['− Digital', rs(i.digital || 0)], [via('− Bank', i.bank_id), rs(i.bank || 0)], ['− Expenses', rs(i.expense || 0)], ['− Supplier payments', rs(sum(i.payments))],
+    ...(i.receipts?.length ? [['+ Handover received', rs(i.receipts.reduce((s, x) => s + x.received, 0))]] : []), ...(i.moves?.length ? [['− Handover given', rs(i.moves.reduce((s, x) => s + x.amount, 0))]] : []),
     ['Expected cash', rs(t.expected), 'total'], ['Counted cash', rs(i.counted || 0)],
     [t.variance === 0 ? 'Balanced' : t.variance < 0 ? 'Short' : 'Excess', rs(Math.abs(t.variance)), t.variance < 0 ? 'total short' : 'total over']]
     .map(row => row[0] === '− Digital' ? [via('− Digital', i.digital_id), row[1]] : row);
@@ -62,7 +63,8 @@ function hisab(i) {
 function totals(i) {
   const add = a => (a || []).reduce((t, e) => t + (e.party_id ? e.amount : 0), 0); // no customer or supplier chosen: not counted
   const sale = (i.lines || []).reduce((t, l) => t + value(l.closing - l.opening - l.test, l.price), 0) + (i.items || []).reduce((t, x) => t + value(x.qty, x.price), 0);
-  const expected = i.float + sale + add(i.recoveries) - add(i.credits) - add(i.payments) - i.digital - (i.bank || 0) - i.expense;
+  const expected = i.float + sale + add(i.recoveries) - add(i.credits) - add(i.payments) - i.digital - (i.bank || 0) - i.expense
+    + (i.receipts || []).reduce((t, x) => t + x.received, 0) - (i.moves || []).reduce((t, x) => t + x.amount, 0);
   return {sale, expected, variance: i.counted - expected};
 }
 
@@ -106,7 +108,7 @@ async function request(path, body, extra) {
   // and the screen reacts at once: banner on, every Save off, until a later call clears it.
   if (r.status === 402 && d && typeof d === 'object') { me.expired = !!d.expired; me.suspended = !!d.suspended; me.readonly = true; readonlyChanged(); }
   if (!r.ok) throw Object.assign(Error(d.error || 'Request failed'), {status: r.status});
-  if (body) { for (const k of Object.keys(cache)) delete cache[k]; stationCopy = {}; } // a save makes every cached screen stale
+  if (body && body.action !== 'list') { for (const k of Object.keys(cache)) delete cache[k]; stationCopy = {}; } // a save makes every cached screen stale
   return d;
 }
 const manage = body => api('manage', {unit: unit?.id, ...body});
@@ -212,7 +214,8 @@ const salaryWarn = f => {
 const day = (back = 0) => new Date(Date.now() - back * 864e5).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'});
 let range = {from: day(30), to: day()}, report, detail = 'shifts';
 const REPORTS = {
-  shifts: ['Sales', 'sales', ['Time', 'Salesman', 'Sales', 'Expected', 'Counted', 'Variance'], r => [r.staff, r.sales, r.expected, r.counted, r.variance]],
+  shifts: ['Sales', 'sales', ['Time', 'Salesman', 'Sales', 'Expected', 'Counted', 'Variance', 'Original short', 'Late udhaar', 'Staff receivable', 'Remaining short'],
+    r => [r.staff, r.sales, r.expected, r.counted, r.variance, r.original_short, r.late_adjusted, r.receivable_adjusted, r.remaining_short]],
   purchases: ['Purchases', 'total', ['Time', 'Supplier', 'Invoice', 'Quantity', 'Rate', 'Total'], r => [r.supplier, r.invoice, qty(r.qty), r.rate, r.total]],
   expenses: ['Expenses', 'amount', ['Time', 'Head', 'Amount'], r => [r.category, r.amount]],
   pos: ['Counter sales', 'net', ['Time', 'By', 'Discount', 'Total', 'Refunded', 'Net'], r => [r.actor, r.discount, r.total, r.refunded, r.net]],
@@ -229,7 +232,7 @@ GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.3', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.9', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -346,10 +349,28 @@ const pages = {
       for (const c of cuts) { const at = Math.min(Math.max(c.at, part.opening), l.closing); const test = Math.max(0, Math.min(part.test, at - part.opening)); out.push({...part, closing: at, test, price: c.old}); part = {...part, opening: at, test: part.test - test, price: c.now}; }
       part.test += l.testNew; return [...out, part]; };
     let live; // the figures behind the live preview, reused by the review popup
+    const colleagues = data.colleagues || [];
+    const incoming = (data.handovers || []).map(h => {
+      const amount = input('got' + h.id, 'Amount received (Rs.)', 'number', false), box = amount.querySelector('input'), diff = el('p', {role: 'status'});
+      const set = v => { box.value = v; box.dispatchEvent(new Event('input', {bubbles: true})); };
+      const node = el('div', {className: 'card space-y-2 handover-in'},
+        el('p', {}, el('b', {textContent: `Transfer #${h.id} from ${h.sender}: claimed ${rs(h.amount)}`})), el('p', {textContent: `Sent ${when(h.created_at)} · Pending`}), amount,
+        el('div', {className: 'grid gap-2'}, el('button', {type: 'button', className: 'btn-line', textContent: 'Confirm receipt: full amount', onclick: () => set(h.amount / 100)}),
+          el('button', {type: 'button', className: 'btn-warn', textContent: 'Report missing: nothing received', onclick: () => set(0)})), diff);
+      return {h, node, box, diff};
+    });
+    const given = [input('ho_amount', 'Cash handed to next salesman (Rs.)', 'number', false), select('ho_to', 'Receiving salesman', colleagues, '', false)];
+    const cashMoves = v => {
+      const mine = incoming.filter(x => x.h.to_staff === Number(v.staff));
+      const out = {receipts: mine.filter(x => x.box.value !== '').map(x => ({move_id: x.h.id, received: n(x.box.value, 100)}))};
+      if (n(v.ho_amount, 100) > 0 && Number(v.ho_to)) out.moves = [{client_id: 'ho-' + saleId, type: 'handover', amount: n(v.ho_amount, 100), to_staff: Number(v.ho_to)}];
+      return {...out, mine};
+    };
     const shift = form('Shift entry', [head('1. Meters'), select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads, head('2. Cash'),
       input('float', 'Opening cash', 'number', false), input('bank', 'Bank amount (Rs.)', 'number', false), select('bank_id', 'Which bank account', accountsOf('bank'), '', false),
       input('digital', 'Digital and card (Rs.)', 'number', false), select('digital_id', 'Which digital account (JazzCash, Easypaisa, app)', accountsOf('digital'), '', false), input('expense', 'Cash expenses (Rs.)', 'number', false), input('note', 'Expense description, required with an expense', 'text', false), select('head', 'Expense category', ['tea and food', 'electricity', 'repair', 'transport', 'cleaning', 'other'].map(x => ({id: x, name: x})), '', false),
-      head('3. Udhaar and recovery'), rows('u', 'Udhaar customer', 'customer'), rows('r', 'Recovery customer', 'customer'), rows('s', 'Supplier payment', 'supplier'), head('4. Count and review'), input('counted', 'Counted cash (Rs.)'),
+      head('3. Udhaar and recovery'), rows('u', 'Udhaar customer', 'customer'), rows('r', 'Recovery customer', 'customer'), rows('s', 'Supplier payment', 'supplier'),
+      ...(colleagues.length ? [head('Cash handover'), ...incoming.map(x => x.node), ...given] : []), head('4. Count and review'), input('counted', 'Counted cash (Rs.)'),
       select('shift_type', 'Shift', ['morning', 'evening', 'night'].map(x => ({id: x, name: x})), 'morning'), input('date', 'Shift date', 'date', true, day()), input('reason', 'Reason, only for an old date', 'text', false)], async (v, f) => {
       const sold = lube ? 0 : data.nozzles.reduce((t, z) => t + n(v['c' + z.id], 1000) - z.reading - n(v['t' + z.id], 1000), 0);
       if (!await ask('Review shift', [`${dmy(v.date)}, ${nice(v.shift_type)} shift`, `Sold: ${qty(sold)} ${u}`], {label: press, rows: (shift.oninput(), hisab(live))})) throw Error('Not submitted. Check the entries.');
@@ -359,6 +380,8 @@ const pages = {
         items: [],
         float: n(v.float, 100), bank: n(v.bank, 100), bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
         credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')};
+      const {mine, ...handover} = cashMoves(v);
+      Object.assign(body, handover);
       let r;
       try { r = await api('shifts', body); }
       catch (e) {
@@ -376,12 +399,21 @@ const pages = {
       const v = Object.fromEntries(new FormData(shift));
       const i = {lines: lube ? [] : data.nozzles.flatMap(z => split({id: z.id, opening: z.reading, closing: v['c' + z.id] ? n(v['c' + z.id], 1000) : z.reading, test: n(v['t' + z.id], 1000), testNew: n(v['n' + z.id], 1000), price: z.price})),
         float: n(v.float, 100), bank: n(v.bank, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100), credits: entries(shift, 'u'), recoveries: entries(shift, 'r'), payments: entries(shift, 's')};
+      const {mine, ...handover} = cashMoves(v);
+      Object.assign(i, handover);
+      for (const x of incoming) {
+        x.node.hidden = !mine.includes(x);
+        x.diff.textContent = x.box.value === '' ? '' : `Received ${rs(n(x.box.value, 100))} · Disputed ${rs(Math.max(x.h.amount - n(x.box.value, 100), 0))}`;
+      }
       // 1. A closing below the opening, or a test above what was sold, can never be saved.
       const bad = lube ? [] : data.nozzles.flatMap(z => { const c = n(v['c' + z.id], 1000), t = n(v['t' + z.id], 1000); return c < z.reading ? [`${z.name}: closing ${qty(c)} ${u} is below the opening ${qty(z.reading)} ${u}`] : t > c - z.reading ? [`${z.name}: test ${qty(t)} ${u} is more than the ${qty(c - z.reading)} ${u} sold`] : []; });
       for (const [k, label] of [['bank', 'bank'], ['digital', 'digital']]) if (n(v[k], 100) > 0 && !v[k + '_id']) bad.push(accountsOf(k).length ? `Choose which ${label} account received the money` : `Ask the owner to add a ${label} account under Accounts first`);
       // A future or too old shift date is warned here; the server refuses it as well.
       const late = !v.date ? 'Enter the shift date as dd/mm/yyyy' : v.date > day() ? `Shift date ${dmy(v.date)} is in the future: choose today or an earlier day` : v.date < day(31) ? 'Shift date is older than 31 days' : '';
       if (late) bad.unshift(late);
+      for (const x of mine) if (x.box.value === '') bad.push(`Enter the amount received for transfer #${x.h.id}`); else if (n(x.box.value, 100) > x.h.amount) bad.push(`Transfer #${x.h.id}: received is more than claimed`);
+      if (n(v.ho_amount, 100) > 0 && !Number(v.ho_to)) bad.push('Choose who received the handover');
+      if (Number(v.ho_to) && Number(v.ho_to) === Number(v.staff)) bad.push('Choose another person to receive the handover');
       // Rows with an amount but no name are not counted anywhere; say so.
       const unnamed = ['u', 'r', 's'].reduce((t, k) => t + [...shift.querySelectorAll('.' + k)].filter(row => n(row.querySelector('input').value, 100) > 0 && !Number(row.querySelector('select').value)).length, 0);
       live = {...i, bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0)};
@@ -435,6 +467,8 @@ const pages = {
     return list(`${s.staff}, ${when(s.created_at)}`, [pill('pending'), `${nice(i.shift_type) || 'Day'} shift, ${dmy(i.date)} ${i.reason || ''}`, ...i.lines.map(l => `${data.nozzles.find(z => z.id === l.nozzle_id)?.name}: ${qty(l.opening)} to ${qty(l.closing)}, test ${qty(l.test)}, rate ${rs(l.price)}`),
       `Sale ${rs(t.sale)}, expected ${rs(t.expected)}, counted ${rs(i.counted)}, variance ${rs(t.variance)}`,
       `Float ${rs(i.float)}, expense ${rs(i.expense)}`, `Bank ${rs(i.bank || 0)} ${accountName(i.bank_id)}`, `Digital ${rs(i.digital)} ${accountName(i.digital_id)}`,
+      ...(i.moves || []).map(m => `Handover given to ${(data.colleagues || []).find(c => c.id === m.to_staff)?.name || m.to_staff}: ${rs(m.amount)}`),
+      ...(i.receipts || []).map(x => `Handover #${x.move_id} received: ${rs(x.received)}`),
       ...[['Udhaar', i.credits], ['Recovery', i.recoveries], ['Payment', i.payments]].flatMap(([k, a]) => (a || []).map(e => `${k} ${name(e.party_id)}: ${rs(e.amount)}`)),
       el('div', {className: 'grid grid-cols-2 gap-2'}, el('button', {className: 'btn', textContent: 'Approve', onclick: decide(true)}), el('button', {className: 'btn-bad', textContent: 'Reject', onclick: decide(false)}), el('button', {className: 'btn-warn col-span-2', textContent: 'Send back', onclick: decide(false, true)}))]);
   }) : [list('Pending shifts', [emptyState('No shifts are waiting for approval right now')])],
@@ -460,8 +494,8 @@ const pages = {
       act('Receive from customer', 'receive', [who('customer'), select('to', 'Received in', acc)]),
       act('Record an expense paid outside a shift', 'expense', [select('head', 'Category', ['tea and food', 'electricity', 'repair', 'transport', 'cleaning', 'other'].map(x => ({id: x, name: x})), 'other'), select('from', 'Paid from', acc), input('reason', 'Description', 'text')]),
       ...(me.owner ? [act('Customer opening udhaar', 'open_party', [who('customer')]), act('Supplier opening payable', 'open_party', [who('supplier')]),
-        act('Account opening balance', 'open_account', [select('to', 'Account', acc)]), act('Udhaar limit (0 = none)', 'limit', [who('customer')])] : []),
-      table('Udhaar aging', ['Customer', 'Balance', '0-30 days', '31-60 days', '60+ days', 'Udhaar limit'], cash.aging.map(a => [a.name, standing(a.balance, 'customer'), rs(Math.max(a.balance - a.over30, 0)), rs(a.over30 - a.over60), rs(a.over60), a.credit_limit ? rs(a.credit_limit) : '-'])),
+        act('Account opening balance', 'open_account', [select('to', 'Account', acc)]), act('Udhaar limit (0 = no limit)', 'limit', [who('customer')])] : []),
+      table('Udhaar aging', ['Customer', 'Balance', '0-30 days', '31-60 days', '60+ days', 'Udhaar limit (0 = no limit)'], cash.aging.map(a => [a.name, standing(a.balance, 'customer'), rs(Math.max(a.balance - a.over30, 0)), rs(a.over30 - a.over60), rs(a.over60), a.credit_limit ? rs(a.credit_limit) : '-'])),
       ...(me.owner ? [more('Add a bank or digital account', form('Add account', [select('type', 'Kind', [{id: 'bank', name: 'Bank'}, {id: 'digital', name: 'Digital (JazzCash, Easypaisa, bank app)'}]), input('name', 'Account name', 'text')], v => post({action: 'add_account', to: v.type, reason: v.name}))),
         more('Close an empty account', form('Close account', [select('sub', 'Account', named)], v => post({action: 'hide_account', from_id: Number(v.sub)})))] : []),
       table('Balance by account', ['Account', 'Balance'], [...kinds.map(k => [label(k, 0), rs(k === 'bank' || k === 'digital' ? general(k) : cash.balances[k] || 0)]), ...cash.accounts.map(a => [`${a.name}${a.active ? '' : ' (closed)'}`, rs(a.balance)])]),
@@ -660,9 +694,14 @@ const pages = {
     };
     const filter = ro(dateField('on', 'Show one date (empty shows recent)', false, onDate));
     filter.querySelector('input[type=text]').onchange = () => { onDate = filter.querySelector('input[type=hidden]').value; render(); }; // on change, so typing keeps focus
-    return [filter,
-      list('Shifts', data.shifts.filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row'}, el('p', {textContent: `${when(x.created_at)} · ${x.staff}`}), el('p', {textContent: `Sale ${rs(x.sales)}, variance ${rs(x.variance)}`}), pill(x.reversed ? 'reversed' : 'approved'),
-        ...(x.reversed ? [] : [el('button', {className: 'btn-bad sm', textContent: 'Reverse shift', onclick: async () => {
+    return [filter, shortCases(), lateUdhaar(), handoverList(),
+      list('Shifts', data.shifts.filter(x => !onDate || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'}) === onDate).slice(0, 100).map(x => el('div', {className: 'row shift-card'},
+        el('div', {className: 'shift-line'}, el('b', {textContent: x.staff}), pill(x.reversed ? 'reversed' : 'approved')),
+        el('p', {className: 'shift-time', textContent: when(x.created_at)}),
+        el('div', {className: 'shift-figures'},
+          el('p', {}, el('span', {textContent: 'Sale'}), el('b', {textContent: rs(x.sales)})),
+          el('p', {className: x.variance < 0 ? 'short' : x.variance > 0 ? 'over' : ''}, el('span', {textContent: x.variance < 0 ? 'Short' : x.variance > 0 ? 'Excess' : 'Balanced'}), el('b', {textContent: rs(Math.abs(x.variance))}))),
+        ...(x.reversed ? [] : [el('button', {className: 'shift-reverse', textContent: 'Reverse shift', onclick: async () => {
           const reason = await ask('Reverse this shift?', [`${x.staff}, ${when(x.created_at)}`, `Sale ${rs(x.sales)}`, `Counted ${rs(x.counted)}`, `Variance ${rs(x.variance)}`], {label: 'Reverse shift', tone: 'btn-bad', reason: true});
           if (!reason) return;
           try { await api('reverse', {unit: unit.id, id: x.id, reason}); await refresh(); show('Shift reversed'); } catch (e) { show(e.message, true); }
@@ -727,7 +766,7 @@ stats([['Gross margin this month', rs(hist.gross)], ['Expenses this month', rs(h
       list(`${p.name}: shifts`, mine.map(shiftRow)), list('Loan and salary entries', loans.map(l => el('div', {className: 'row'}, el('p', {textContent: `${when(l.created_at)} · ${nice(l.kind)} ${rs(l.amount)}${l.note ? ' · ' + l.note : ''}`}), el('p', {textContent: `by ${byName(l.actor)}`})))), list('Audit trail', data.audit.filter(a => a.staff_id === p.id).map(a => `${when(a.created_at)} ${a.detail} (by ${byName(a.actor)})`)),
       edit];
   },
-  'My record': () => [list('Shift requests', data.requests.map(r => el('div', {className: 'row'}, el('p', {textContent: `${when(r.created_at)}${r.decided_at ? ' · ' + r.decided_by : ''} ${r.note}`}), pill(r.status)))), list('My shifts', data.shifts.map(shiftRow))],
+  'My record': () => [shortCases(), lateUdhaar(), handoverList(), list('Shift requests', data.requests.map(r => el('div', {className: 'row'}, el('p', {textContent: `${when(r.created_at)}${r.decided_at ? ' · ' + r.decided_by : ''} ${r.note}`}), pill(r.status)))), list('My shifts', data.shifts.map(shiftRow))],
   Settings: () => [...(me.staff ? [form('Change my PIN', [input('pin', 'New PIN', 'password')], async v => { await manage({action: 'mypin', pin: v.pin}); return 'PIN changed'; }, 'Save PIN')] : []),
     ...(me.role === 'salesman' || !unit ? [] : [ // a new business with no station yet still reaches backup and restore below
       list('Staff sign in', [`Station Code ${me.units.find(u => u.id === unit.id)?.code || ''} belongs to the whole site ${unit.station}: its Fuel, CNG and Lube businesses share one code.`, 'A person signs in with Station Code + Staff ID + PIN; the Staff ID (on the Staff page) decides which business they enter, so a Fuel staff ID never opens CNG or Lube.']),
@@ -1250,4 +1289,96 @@ if ('BroadcastChannel' in window) {
     else if (e.data?.t && !token) { token = e.data.t; enter().catch(() => { token = null; sessionStorage.removeItem('t'); $('#app').classList.add('hidden'); $('#bottom').classList.add('hidden'); $('#auth').classList.remove('hidden'); }); }
   };
   if (!token && !location.search && (!location.hash || fromHash())) tabs.postMessage('who');
+}
+
+// What is left of each shift's cash short. The shift itself is never rewritten.
+function shortParts(s) {
+  const a = (data.adjustments || []).find(x => x.shift_id === s.id) || {late: 0, assigned: 0};
+  const original = Math.max(-s.variance, 0);
+  return {original, late: a.late, assigned: a.assigned, left: original - a.late - a.assigned};
+}
+// A button that saves once: it stays off until the server answers.
+function once(label, tone, run) {
+  const b = el('button', {type: 'button', className: tone, textContent: label});
+  b.onclick = async () => {
+    b.disabled = true;
+    try { if (await run() !== false) { await refresh(); show('Saved'); } } catch (e) { show(e.message, true); }
+    b.disabled = false;
+  };
+  return b;
+}
+// Late udhaar against a short shift: request first, then the owner approves.
+function lateUdhaar() {
+  const u = unit.id, box = el('div', {className: 'space-y-2'});
+  let id = crypto.randomUUID();
+  const short = data.shifts.filter(s => !s.reversed && shortParts(s).left > 0).map(s => ({id: s.id, name: `${when(s.created_at)} · ${s.staff} · remaining short ${rs(shortParts(s).left)}`}));
+  const add = form('Late udhaar', [select('shift', 'Short shift', short), select('customer', 'Customer', data.parties.filter(p => p.type === 'customer')), input('amount', 'Amount (Rs.)'), input('reason', 'Reason', 'text')],
+    async v => { await api('late', {unit: u, action: 'request', client_id: id, shift_id: v.shift, customer_id: Number(v.customer), amount: n(v.amount, 100), reason: v.reason}); id = crypto.randomUUID(); return 'Sent to the owner for approval'; }, 'Send for approval');
+  const decide = (x, action) => once(action === 'approve' ? 'Approve' : 'Reject', action === 'approve' ? 'btn' : 'btn-bad', async () => {
+    const reason = await ask(`${action === 'approve' ? 'Approve' : 'Reject'} late udhaar?`, [`${x.salesman}: ${x.customer}, ${rs(x.amount)}`], {label: action === 'approve' ? 'Approve' : 'Reject', reason: true});
+    if (!reason) return false;
+    await api('late', {unit: u, action, id: x.id, reason});
+  });
+  api('late', {unit: u, action: 'list'}).then(rows => box.replaceChildren(...rows.map(x => el('div', {className: 'row'},
+    el('p', {textContent: `${x.salesman} · ${x.customer} · ${rs(x.amount)}`}), pill(x.status),
+    el('p', {textContent: `Shift (original date) ${when(x.shift_at)} · recorded ${when(x.created_at)} by ${byName(x.created_by)}`}), el('p', {textContent: x.reason}),
+    ...(x.decided_by ? [el('p', {textContent: `${nice(x.status)} by ${byName(x.decided_by)} ${when(x.decided_at)}${x.decision_note ? ': ' + x.decision_note : ''}`})] : []),
+    ...(x.status === 'pending' && me.owner ? [decide(x, 'approve'), decide(x, 'reject')] : [])))))
+    .catch(e => box.replaceChildren(el('p', {textContent: e.message})));
+  return more('Late udhaar (cash short)', el('div', {}, add, box));
+}
+// Each short shift: original, adjustments, what remains, explanations and the owner's decision.
+function shortCases() {
+  const u = unit.id, box = el('div', {className: 'space-y-3'});
+  const send = body => api('receivable', {unit: u, ...body});
+  const action = (title, fields, body, press) => {
+    let id = crypto.randomUUID();
+    return more(title, form(title, fields, async v => { await send({...body(v), client_id: id}); id = crypto.randomUUID(); }, press));
+  };
+  const line = (k, v) => el('p', {className: 'flex gap-2'}, el('span', {textContent: k}), el('b', {textContent: v}));
+  send({action: 'list'}).then(entries => {
+    // A shift that has left the recent list stays here while money is still owed on it.
+    const older = [...new Map(entries.filter(e => e.kind === 'assign' && e.owed > 0 && !data.shifts.some(s => s.id === e.shift_id))
+      .map(e => [e.shift_id, {id: e.shift_id, staff: e.salesman, created_at: e.shift_at, older: true}])).values()];
+    const cases = [...data.shifts.filter(s => !s.reversed && s.variance < 0), ...older].map(s => {
+      const p = s.older ? {left: 0} : shortParts(s), mine = entries.filter(e => e.shift_id === s.id).reverse();
+      return el('div', {className: 'card space-y-2 short-case'},
+        el('p', {}, el('b', {textContent: `${s.staff} · ${when(s.created_at)}`})),
+        ...(s.older ? [el('p', {textContent: 'Older shift with money still owed. Its short figures are in Reports.'})]
+          : [line('Original cash short', rs(p.original)), line('Approved late udhaar adjustment', rs(p.late)), line('Moved to staff receivable', rs(p.assigned)), line('Remaining cash short', rs(p.left))]),
+        ...mine.map(e => {
+          const kind = {explanation: 'Explanation', explanation_rejected: 'Explanation rejected', assign: 'Staff receivable', recovery: 'Recovery', reversal: 'Reversal'}[e.kind];
+          return el('div', {className: 'row'}, el('p', {textContent: `${kind}${e.amount ? ' ' + rs(e.amount) : ''}${e.kind === 'assign' ? ` · still owed ${rs(e.owed)}` : ''}${e.reversed ? ' · REVERSED' : ''}`}),
+            el('p', {textContent: `${e.note} · ${byName(e.actor)} ${when(e.created_at)}`}),
+            ...(me.owner && e.kind === 'assign' && e.owed > 0 ? [action('Record recovery', [input('amount', `Amount received (Rs., owed ${rs(e.owed)})`), select('account', 'Received into', [{id: 'cash', name: 'cash'}, {id: 'safe', name: 'safe'}], 'cash'), input('reason', 'Note', 'text')],
+              v => ({action: 'recover', ref: e.client_id, amount: n(v.amount, 100), account: v.account, reason: v.reason}), 'Save recovery')] : []),
+            ...(me.owner && ['assign', 'recovery'].includes(e.kind) && !e.reversed && (e.kind === 'recovery' || e.owed === e.amount) ? [action(`Reverse this ${kind.toLowerCase()}`, [input('reason', 'Reason', 'text')], v => ({action: 'reverse', ref: e.client_id, reason: v.reason}), 'Reverse')] : []));
+        }),
+        ...(p.left > 0 ? [action('Add explanation or evidence', [input('reason', 'What happened', 'text')], v => ({action: 'explain', shift_id: s.id, reason: v.reason}), 'Save explanation')] : []),
+        ...(p.left > 0 && me.owner ? [action('Reject explanation', [input('reason', 'Why it is rejected', 'text')], v => ({action: 'reject_explanation', shift_id: s.id, reason: v.reason}), 'Reject explanation'),
+          action('Assign to staff receivable', [el('p', {textContent: 'No cash leaves the station and nothing is cut from salary.'}), input('amount', 'Amount (Rs.)', 'number', true, p.left / 100), input('reason', 'Finding of your investigation', 'text')],
+            v => ({action: 'assign', shift_id: s.id, amount: n(v.amount, 100), reason: v.reason}), 'Assign')] : []));
+    });
+    const owed = entries.filter(e => e.kind === 'assign').reduce((t, e) => t + e.owed, 0);
+    box.replaceChildren(line('Staff receivable still owed', rs(owed)), ...(cases.length ? cases : [el('p', {textContent: 'No cash short in the recent shifts'})]));
+  }).catch(e => box.replaceChildren(el('p', {textContent: e.message})));
+  return more('Cash short cases and staff receivable', box);
+}
+// Handovers: claimed, received and disputed side by side. Only the owner decides a difference.
+function handoverList() {
+  const u = unit.id;
+  const cards = (data.transfers || []).map(h => {
+    const status = h.status === 'disputed' ? (h.received_amount > 0 ? 'partial, disputed' : 'disputed') : h.status;
+    let id = crypto.randomUUID();
+    return el('div', {className: 'card space-y-2 transfer'},
+      el('p', {}, el('b', {textContent: `Transfer #${h.id}: ${h.sender} to ${h.receiver}`})), el('span', {className: 'pill pill-' + {pending: 'pending', confirmed: 'approved', disputed: 'rejected', reversed: 'reversed'}[h.status], textContent: status}),
+      el('p', {textContent: `Sent ${when(h.created_at)}${h.from_shift_at ? ` · outgoing shift ${when(h.from_shift_at)}` : ''}${h.to_shift_at ? ` · received in shift ${when(h.to_shift_at)}` : ''}`}),
+      el('p', {textContent: `Claimed ${rs(h.amount)} · Received ${h.received_amount == null ? 'not yet' : rs(h.received_amount)} · Disputed ${h.received_amount == null ? '-' : rs(h.outstanding)}`}),
+      ...(h.status === 'pending' ? [el('p', {textContent: 'The receiving salesman counts it in under Shift Wizard.'})] : []),
+      ...(h.status === 'disputed' && me.owner ? [more('Resolve difference', form('Owner decision', [
+        select('outcome', 'What was found', [{id: 'received_later', name: 'Money received later'}, {id: 'sender_liable', name: `${h.sender} is responsible (recorded as staff loan)`}, {id: 'receiver_liable', name: `${h.receiver} is responsible (recorded as staff loan)`}]),
+        input('amount', 'Amount (Rs.)', 'number', true, h.outstanding / 100), input('reason', 'Reason', 'text')],
+        async v => { await api('handover', {unit: u, move_id: h.id, client_id: id, outcome: v.outcome, amount: n(v.amount, 100), reason: v.reason}); id = crypto.randomUUID(); }, 'Save decision'))] : []));
+  });
+  return more('Cash handovers', el('div', {className: 'space-y-3'}, ...(cards.length ? cards : [el('p', {textContent: 'No handovers yet'})])));
 }

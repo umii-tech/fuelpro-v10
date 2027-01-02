@@ -24,6 +24,8 @@ var handlers = map[string]http.HandlerFunc{
 	"reverse":  routes.Reverse,
 	"handover": routes.Handover,
 	"advance": routes.Advance,
+	"late": routes.Late,
+	"receivable": routes.Receivable,
 	"shifts":   routes.Shifts,
 	"state":    routes.State,
 }

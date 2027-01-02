@@ -28,6 +28,22 @@ const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station
 const handoverSQL = ` 'handovers',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT m.id,p.name sender,m.amount,m.to_staff,m.created_at FROM cash_moves m JOIN parties p ON p.id=m.from_staff WHERE m.unit_id=$1 AND m.type='handover' AND m.status='pending' AND ($2=0 OR m.to_staff=$2) ORDER BY m.id) x),
 `
 
+// Every handover with what happened to it; a salesman sees only those he sent or was sent.
+const transferSQL = ` 'colleagues',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name FROM parties WHERE unit_id=$1 AND type='staff' AND active ORDER BY name) x),
+ 'transfers',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT m.id,f.name sender,t.name receiver,m.amount,m.received_amount,move_outstanding(m) outstanding,m.status,m.created_at,m.confirmed_at,
+   fs.created_at from_shift_at,ts.created_at to_shift_at FROM cash_moves m JOIN parties f ON f.id=m.from_staff JOIN parties t ON t.id=m.to_staff
+   LEFT JOIN shifts fs ON fs.id=m.from_shift LEFT JOIN shifts ts ON ts.id=m.to_shift
+   WHERE m.unit_id=$1 AND m.type='handover' AND ($2=0 OR m.from_staff=$2 OR m.to_staff=$2) ORDER BY (m.status IN('pending','disputed')) DESC,m.id DESC LIMIT 50) x),
+`
+
+// Late udhaar and amounts moved to staff, per shift, for showing what is left of each short.
+const adjustSQL = ` 'adjustments',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT s.id shift_id,
+   (SELECT coalesce(sum(l.amount),0) FROM late_udhaar l WHERE l.shift_id=s.id AND l.status='approved') late,
+   (SELECT coalesce(sum(CASE WHEN a.kind='assign' THEN a.amount ELSE -a.amount END),0) FROM staff_receivables a LEFT JOIN staff_receivables o ON o.unit_id=a.unit_id AND o.client_id=a.ref
+     WHERE a.shift_id=s.id AND (a.kind='assign' OR (a.kind='reversal' AND o.kind='assign'))) assigned
+   FROM shifts s WHERE s.unit_id=$1 AND ($2=0 OR s.staff_id=$2) ORDER BY s.created_at DESC LIMIT 100) x),
+`
+
 const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
  'daily',(SELECT coalesce(json_agg(x),'[]') FROM (WITH days AS (SELECT d::date d FROM generate_series((now() AT TIME ZONE 'Asia/Karachi')::date-interval '13 days',(now() AT TIME ZONE 'Asia/Karachi')::date,interval '1 day') d),
@@ -89,7 +105,11 @@ func State(w http.ResponseWriter, r *http.Request) {
 		query, args = unitSQL, []any{unit, self}
 		// Without migration 023 the business screen still opens, only without handovers.
 		if app.HasCashMoves(r.Context(), db) {
-			query = strings.Replace(query, " 'accounts',(", handoverSQL+" 'accounts',(", 1)
+			query = strings.Replace(query, " 'accounts',(", handoverSQL+transferSQL+" 'accounts',(", 1)
+		}
+		var ready bool
+		if db.QueryRowContext(r.Context(), `SELECT to_regclass('staff_receivables') IS NOT NULL`).Scan(&ready) == nil && ready {
+			query = strings.Replace(query, " 'accounts',(", adjustSQL+" 'accounts',(", 1)
 		}
 	}
 	var out []byte

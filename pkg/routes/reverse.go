@@ -51,6 +51,19 @@ func Reverse(w http.ResponseWriter, r *http.Request) {
 		app.Internal(w, err)
 		return
 	}
+	var assigned bool
+	err = tx.QueryRowContext(ctx, `SELECT to_regclass('staff_receivables') IS NOT NULL`).Scan(&assigned)
+	if err == nil && assigned {
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM staff_receivables a WHERE a.unit_id=$1 AND a.shift_id=$2 AND a.kind='assign' AND NOT EXISTS(SELECT 1 FROM staff_receivables v WHERE v.unit_id=a.unit_id AND v.kind='reversal' AND v.ref=a.client_id))`, q.Unit, q.ID).Scan(&assigned)
+	}
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	if assigned {
+		app.Fail(w, 409, "reverse the staff receivable on this shift first")
+		return
+	}
 	_, err = tx.ExecContext(ctx, `SELECT set_config('app.ref',$1,true)`, q.ID)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO expenses(unit_id,category,amount,ref) SELECT unit_id,'reversed expense',-amount,ref FROM expenses WHERE unit_id=$1 AND ref=$2`, q.Unit, q.ID)

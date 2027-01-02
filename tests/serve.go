@@ -32,6 +32,10 @@ func main() {
 	api("reverse", handler.Reverse)
 	api("oil", handler.Oil)
 	api("rate", handler.Rate)
+	api("late", handler.Late)
+	api("receivable", handler.Receivable)
+	api("handover", handler.Handover)
+	api("advance", handler.Advance)
 	mux.HandleFunc("/img/", func(w http.ResponseWriter, r *http.Request) {
 		r.URL.RawQuery = "file=" + strings.TrimPrefix(r.URL.Path, "/img/")
 		handler.Icon(w, r)

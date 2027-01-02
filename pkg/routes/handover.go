@@ -3,6 +3,7 @@ package routes
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -77,6 +78,11 @@ func Handover(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO money(unit_id,account,amount,note,move_id) VALUES($1,'cash',$2,'handover difference received',$3)`, q.Unit, q.Amount, q.Move)
 	} else if err == nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO staff_loans(unit_id,staff_id,kind,amount,note,actor) VALUES($1,$2,'loan',$3,$4,$5)`, q.Unit, staff, q.Amount, "handover difference: "+q.Reason, who.Name)
+	}
+	// Both salesmen see the owner's decision under the same transfer id.
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO audit(unit_id,staff_id,actor,detail) SELECT $1,s,$2,$3 FROM unnest(ARRAY[$4::int,$5::int]) s`, q.Unit, who.Name,
+			fmt.Sprintf("Cash movement #%d difference Rs %.2f %s: %s", q.Move, float64(q.Amount)/100, strings.ReplaceAll(q.Outcome, "_", " "), q.Reason), from, to)
 	}
 	if err == nil {
 		err = tx.Commit()

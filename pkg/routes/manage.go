@@ -44,7 +44,9 @@ type req struct {
 var codeRule = regexp.MustCompile(`^[A-Z0-9]{3,10}$`)
 
 // staffCode issues a random five digit staff ID that is not in use.
-func staffCode(ctx context.Context, q *sql.DB) int64 {
+func staffCode(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) int64 {
 	for i := 0; i < 100; i++ {
 		v, err := rand.Int(rand.Reader, big.NewInt(90000))
 		if err != nil {

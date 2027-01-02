@@ -169,3 +169,9 @@ Back up, run `db/019_pos_account.sql` (after 018) FIRST, then deploy.
 2. Deploy the whole project, including `public/` (new icons, `app.js`, `premium.css`, `manifest.webmanifest`, `sw.js`). Footer must show **v46**.
 3. On the phone, remove the old home-screen icon and add the app again (browser menu: Add to Home screen): Android keeps the old icon until then.
 4. The app is called Pump-Nigran everywhere. New invoices: one invoice number is saved once per supplier and business; the purchase screen warns before saving and the server refuses a second copy.
+
+## Upgrade to v47.9: cash short, late udhaar, handover
+1. Back up (Settings, Download backup) and confirm the file opens. Take a database snapshot too: backups made by older builds do not contain late udhaar.
+2. Check which migrations have run, then run the missing ones in order: `db/021` to `db/025`. All must finish BEFORE the deploy.
+3. Deploy the whole project to staging. Footer, splash and service worker must all show v47.9.
+4. Rollback: redeploy the previous build. The 025 changes only add a table and nullable columns, so the old build keeps working; if anything was assigned to staff receivable, reverse it first.

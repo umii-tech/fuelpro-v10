@@ -5,8 +5,8 @@ Usage: python3 restore.py backup.json > restore.sql
 It never deletes or overwrites: it stops if any station already exists."""
 import json, sys, uuid
 
-ORDER = "stations units parties items nozzles shifts pending sales sale_lines purchases expenses ledger bank_accounts cash_moves advance_settlements handover_resolutions money payroll movements rate_history audit attendance dips meter_resets staff_loans".split()
-SERIAL = "orgs stations units parties items nozzles ledger payroll audit movements rate_history expenses bank_accounts cash_moves advance_settlements handover_resolutions money dips meter_resets staff_loans".split()
+ORDER = "stations units parties items nozzles shifts pending sales sale_lines purchases expenses ledger bank_accounts cash_moves advance_settlements handover_resolutions money payroll movements rate_history late_udhaar staff_receivables audit attendance dips meter_resets staff_loans".split()
+SERIAL = "orgs stations units parties items nozzles ledger payroll audit movements rate_history expenses bank_accounts cash_moves advance_settlements handover_resolutions money late_udhaar staff_receivables dips meter_resets staff_loans".split()
 
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 missing = [t for t in ORDER if t not in d]

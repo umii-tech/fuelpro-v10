@@ -20,7 +20,12 @@ const inRange = ` AND (x.created_at AT TIME ZONE 'Asia/Karachi')::date BETWEEN $
 // No row limits, so every total matches its detail rows.
 const reportSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'pos',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.actor,x.discount,x.total,x.refunded,x.total-x.refunded net FROM sales x WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
- 'shifts',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name staff,x.sales,x.expected,x.counted,x.counted-x.expected variance FROM shifts x JOIN parties p ON p.id=x.staff_id WHERE x.unit_id=$1 AND x.reversed_at IS NULL` + inRange + ` ORDER BY x.created_at) t),
+ 'shifts',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name staff,x.sales,x.expected,x.counted,x.counted-x.expected variance,greatest(x.expected-x.counted,0) original_short,
+  (SELECT coalesce(sum(l.amount),0) FROM late_udhaar l WHERE l.shift_id=x.id AND l.status='approved') late_adjusted,
+  (SELECT coalesce(sum(CASE WHEN a.kind='assign' THEN a.amount ELSE -a.amount END),0) FROM staff_receivables a LEFT JOIN staff_receivables o ON o.unit_id=a.unit_id AND o.client_id=a.ref
+    WHERE a.shift_id=x.id AND (a.kind='assign' OR (a.kind='reversal' AND o.kind='assign'))) receivable_adjusted,
+  (SELECT greatest(coalesce(sum(e.amount),0),0) FROM expenses e WHERE e.unit_id=x.unit_id AND e.ref=x.id AND e.category='cash short/excess') remaining_short
+  FROM shifts x JOIN parties p ON p.id=x.staff_id WHERE x.unit_id=$1 AND x.reversed_at IS NULL` + inRange + ` ORDER BY x.created_at) t),
  'purchases',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name supplier,x.invoice,x.qty,x.rate,x.total FROM purchases x JOIN parties p ON p.id=x.supplier_id WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
  'expenses',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,x.category,x.amount FROM expenses x WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
  'khata',(SELECT coalesce(json_agg(t),'[]') FROM (SELECT x.created_at,p.name,p.type,x.note,x.amount FROM ledger x JOIN parties p ON p.id=x.party_id WHERE x.unit_id=$1` + inRange + ` ORDER BY x.created_at) t),
@@ -66,9 +71,14 @@ func Report(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := []string{`'stations',(SELECT coalesce(json_agg(s),'[]') FROM stations s WHERE org_id=$1)`,
 			`'units',(SELECT coalesce(json_agg(u),'[]') FROM units u JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`}
-		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "cash_moves", "advance_settlements", "handover_resolutions", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "audit", "attendance", "dips", "dip_charts", "meter_resets", "staff_loans"} {
+		for _, t := range []string{"parties", "items", "nozzles", "shifts", "pending", "ledger", "bank_accounts", "cash_moves", "advance_settlements", "handover_resolutions", "money", "payroll", "sales", "sale_lines", "purchases", "expenses", "movements", "rate_history", "late_udhaar", "staff_receivables", "audit", "attendance", "dips", "dip_charts", "meter_resets", "staff_loans"} {
 			// Table names come from this fixed list; secrets are stripped from every row.
 			parts = append(parts, `'`+t+`',(SELECT coalesce(json_agg(to_jsonb(x)-'pin_hash'-'fails'-'locked_until'),'[]') FROM `+t+` x JOIN units u ON u.id=x.unit_id JOIN stations s ON s.id=u.station_id WHERE s.org_id=$1)`)
+		}
+		var ready bool
+		if err = db.QueryRowContext(r.Context(), `SELECT to_regclass('late_udhaar') IS NOT NULL AND to_regclass('staff_receivables') IS NOT NULL`).Scan(&ready); err == nil && !ready {
+			app.Fail(w, 500, "backup NOT created: run db/024_late_udhaar.sql and db/025_short_receivable.sql first")
+			return
 		}
 		err = db.QueryRowContext(r.Context(), `SELECT json_build_object(`+strings.Join(parts, ",")+`)`, who.Org).Scan(&out)
 	} else {
@@ -121,6 +131,8 @@ var restoreOrder = []struct {
 	{"payroll", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"movements", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, []string{"ref"}},
 	{"rate_history", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, nil},
+	{"late_udhaar", "id", map[string]string{"unit_id": "units.id", "customer_id": "parties.id"}, []string{"shift_id"}},
+	{"staff_receivables", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, []string{"shift_id"}},
 	{"audit", "id", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"attendance", "", map[string]string{"unit_id": "units.id", "staff_id": "parties.id"}, nil},
 	{"dips", "id", map[string]string{"unit_id": "units.id", "item_id": "items.id"}, nil},
@@ -172,6 +184,24 @@ func restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	// Never wait here: issuing staff codes needs a second connection from a small pool.
+	var free bool
+	err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(47900,$1::int)`, who.Org).Scan(&free)
+	if err == nil && !free {
+		app.Fail(w, 409, "a restore of this business is already running")
+		return
+	}
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM stations WHERE org_id=$1`, who.Org).Scan(&stations)
+	}
+	if err != nil {
+		app.Internal(w, err)
+		return
+	}
+	if stations > 0 {
+		app.Fail(w, 422, "restore works only into a business with no stations yet; it never overwrites existing data")
+		return
+	}
 	newID := map[string]map[int64]int64{}
 	// Shift, pending and sale keys are text and unique across the whole database, so restored ones get a new key.
 	textNew := map[string]string{}
@@ -185,6 +215,7 @@ func restoreBackup(w http.ResponseWriter, r *http.Request) {
 		newID[s.table] = map[int64]int64{}
 	}
 	counts := map[string]int{}
+	issued := map[int64]bool{}
 	for _, s := range restoreOrder {
 		raw, has := q.Data[s.table]
 		if !has {
@@ -203,7 +234,7 @@ func restoreBackup(w http.ResponseWriter, r *http.Request) {
 			app.Internal(w, err)
 			return
 		}
-		// Prepare every row before the table is locked: issuing staff codes reads parties on another connection.
+		// Prepare every row before the table is locked: issuing staff codes reads parties.
 		for _, row := range rows {
 			if s.table == "stations" {
 				row["org_id"] = who.Org
@@ -214,7 +245,13 @@ func restoreBackup(w http.ResponseWriter, r *http.Request) {
 				delete(row, "fails")
 				delete(row, "locked_until")
 				if row["type"] == "staff" {
-					row["staff_code"] = staffCode(ctx, db)
+					// Read on the restore's own transaction: a second connection may never come free.
+					code := staffCode(ctx, tx)
+					for issued[code] {
+						code = staffCode(ctx, tx)
+					}
+					issued[code] = true
+					row["staff_code"] = code
 				}
 			}
 			if s.table == "shifts" || s.table == "pending" {
@@ -230,6 +267,11 @@ func restoreBackup(w http.ResponseWriter, r *http.Request) {
 			for _, col := range s.trefs {
 				if v, ok := row[col].(string); ok && textNew[v] != "" {
 					row[col] = textNew[v]
+				}
+			}
+			if s.table == "audit" {
+				if data, ok := row["data"].(map[string]any); ok {
+					remapAudit(data, newID, textNew)
 				}
 			}
 			for col, ref := range s.refs {
@@ -334,6 +376,19 @@ func remapInput(in map[string]any, ids map[string]map[int64]int64) {
 	fix(in["credits"], "party_id", "parties")
 	fix(in["recoveries"], "party_id", "parties")
 	fix(in["payments"], "party_id", "parties")
+}
+
+// remapAudit re-numbers the references inside a structured audit row. approver_* ids stay
+// as they were recorded: they name who decided in the original business.
+func remapAudit(data map[string]any, ids map[string]map[int64]int64, text map[string]string) {
+	for key, table := range map[string]string{"unit_id": "units", "salesman_id": "parties", "customer_id": "parties", "late_udhaar_id": "late_udhaar", "receivable_id": "staff_receivables"} {
+		if v, ok := data[key].(float64); ok {
+			data[key] = ids[table][int64(v)]
+		}
+	}
+	if v, ok := data["shift_id"].(string); ok && text[v] != "" {
+		data["shift_id"] = text[v]
+	}
 }
 
 // columns returns the column names of a table, so rows from another version
