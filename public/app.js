@@ -41,7 +41,7 @@ const standing = (p, type) => !p ? 'Settled' : p > 0 ? (type === 'customer' ? 'U
 // 11. Plan prices live in one place only.
 const PLANS = [['basic', 'Basic', 1999, 1], ['growth', 'Growth', 4499, 3], ['pro', 'Pro', 7499, 5]];
 // 20. Every screen has a URL, so the phone's Back button and the in-app Back arrow work.
-const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Contacts: 'contacts', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', 'Licence Manager': 'licence', Settings: 'settings', 'My record': 'record'};
+const ROUTES = {'Owner dashboard': 'owner-dashboard', 'Dashboard': 'dashboard', 'Shift Wizard': 'shift-wizard', POS: 'pos', Approvals: 'approvals', 'Rate change': 'rate-change', Accounts: 'accounts', Stock: 'stock', Purchases: 'purchases', Customers: 'customers', Suppliers: 'suppliers', Contacts: 'contacts', Staff: 'staff', History: 'history', Reports: 'reports', Operations: 'operations', Subscription: 'subscription', 'Licence Manager': 'licence', Settings: 'settings', 'My record': 'record'};
 const fromHash = () => Object.keys(ROUTES).find(k => ROUTES[k] === location.hash.slice(1)) || null;
 const pill = t => el('span', {className: 'pill pill-' + t, textContent: t});
 const litres = i => (i.lines || []).reduce((t, l) => t + l.closing - l.opening - l.test, 0);
@@ -250,14 +250,14 @@ const REPORTS = {
 };
 const more = (label, content) => el('details', {}, el('summary', {className: 'btn-line inline-block cursor-pointer', textContent: label}), content);
 const theme = () => { try { localStorage.setItem('light', document.documentElement.classList.toggle('light') ? '1' : ''); } catch {} };
-const ICONS = {Contacts: 'M4 4h16v16H4zM4 6l8 7 8-7', Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z', Approvals: 'M4 12l5 5L20 6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01', Empty: 'M3 5h18v14H3zM3 5l3-3h12l3 3M8 10h8', Subscription: 'M12 3l3 6 6 1-4 4 1 7-6-3-6 3 1-7-4-4 6-1z', Stock: 'M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z', Purchases: 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', History: 'M12 8v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z', Reports: 'M5 20V10M12 20V4M19 20v-7', Operations: 'M14 6a4 4 0 005 5l-9 9-4-4 9-9z', POS: 'M4 5h16v14H4zM4 10h16', Suppliers: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19h.01M17 19h.01', Staff: 'M9 5a3 3 0 100 6 3 3 0 000-6zM3 20c0-6 12-6 12 0M17 6a3 3 0 010 5M18 15c2 1 3 2 3 5'};
-const GROUPS = [['Daily work', ['Owner dashboard', 'Dashboard', 'Shift Wizard', 'POS', 'Approvals', 'My record']], ['Money and stock', ['Accounts', 'Stock', 'Purchases']], ['People', ['Customers', 'Suppliers', 'Staff', 'Contacts']], ['Records and setup', ['History', 'Reports', 'Operations', 'Subscription', 'Settings']]];
+const ICONS = {Contacts: 'M4 4h16v16H4zM4 6l8 7 8-7', Dashboard: 'M3 11l9-8 9 8v10H3z', 'Owner dashboard': 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z', Approvals: 'M4 12l5 5L20 6', 'Rate change': 'M4 17l6-6 4 4 6-8M14 7h6v6', Accounts: 'M3 6h18v12H3zM3 10h18', Customers: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-6 16-6 16 0', 'Shift Wizard': 'M12 3v18M3 12h18', 'My record': 'M6 3h12v18H6zM9 8h6M9 12h6', Settings: 'M4 7h16M4 17h16M9 4v6M15 14v6', More: 'M5 12h.01M12 12h.01M19 12h.01', Empty: 'M3 5h18v14H3zM3 5l3-3h12l3 3M8 10h8', Subscription: 'M12 3l3 6 6 1-4 4 1 7-6-3-6 3 1-7-4-4 6-1z', Stock: 'M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z', Purchases: 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', History: 'M12 8v5l3 2M12 3a9 9 0 100 18 9 9 0 000-18z', Reports: 'M5 20V10M12 20V4M19 20v-7', Operations: 'M14 6a4 4 0 005 5l-9 9-4-4 9-9z', POS: 'M4 5h16v14H4zM4 10h16', Suppliers: 'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19h.01M17 19h.01', Staff: 'M9 5a3 3 0 100 6 3 3 0 000-6zM3 20c0-6 12-6 12 0M17 6a3 3 0 010 5M18 15c2 1 3 2 3 5'};
+const GROUPS = [['Daily work', ['Owner dashboard', 'Dashboard', 'Shift Wizard', 'POS', 'Approvals', 'My record']], ['Money and stock', ['Accounts', 'Stock', 'Rate change', 'Purchases']], ['People', ['Customers', 'Suppliers', 'Staff', 'Contacts']], ['Records and setup', ['History', 'Reports', 'Operations', 'Subscription', 'Settings']]];
 ICONS['Licence Manager'] = 'M12 3l8 4v5c0 5-3 8-8 9-5-1-8-4-8-9V7z';
 GROUPS.push(['Admin', ['Licence Manager']]);
 const navList = pick => GROUPS.flatMap(([title, list]) => { const mine = list.filter(p => names().includes(p)); return mine.length ? [el('p', {className: 'group', textContent: title}), ...mine.map(p => el('button', {type: 'button', className: 'navitem', ariaCurrent: p === page ? 'page' : null, onclick: () => pick(p)}, icon(p), el('span', {textContent: p + (p === 'Approvals' && waiting() ? ` (${waiting()})` : '')})))] : []; });
 function openMenu() {
   const d = el('dialog', {className: 'modal drawer'});
-  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.16', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
+  d.append(el('div', {className: 'drawer-brand'}, el('img', {src: '/img/icon-192.png?v=47.19', alt: '', width: 40, height: 40}), el('b', {textContent: BRAND}), el('small', {textContent: me.owner ? 'Owner' : nice(me.role)})),
     ...navList(p => { d.close(); go(p); }), el('hr', {className: 'my-3 opacity-30'}),
     el('button', {type: 'button', className: 'navitem drawer-theme', textContent: 'Theme'}, icon('Settings')), el('button', {type: 'button', className: 'navitem', textContent: 'Sign out', onclick: () => $('#out').click()}));
   d.querySelector('.drawer-theme').onclick = theme;
@@ -345,7 +345,8 @@ const pages = {
   'Owner dashboard': () => [stats([['Sales today', rs(sum(data, 'sales')), perStation('sales')], ['Variance today', rs(sum(data, 'variance')), perStation('variance')], ['Customers owe', rs(sum(data, 'receivable')), perStation('receivable')], [sum(data, 'payable') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(data, 'payable'))), perStation('payable')]]),
     table('Stations today', ['Business', 'Sales', 'Variance', 'Pending', 'Udhaar', 'Payable'], data.map(u => [`${u.station}: ${KINDS[u.kind][0]}`, rs(u.sales), rs(u.variance), String(u.flagged), rs(u.receivable), u.payable < 0 ? `Advance ${rs(-u.payable)}` : rs(u.payable)])),
     more('+ New station', form('Add station', [input('name', 'Station name (one site, however many fuel, CNG or lube businesses it has)', 'text')], async v => { await manage({action: 'station', name: v.name}); }, 'Add station'))],
-  Dashboard: () => [hero(), oilCard(), chart(),
+  'Rate change': () => [rateCard(), oilCard()],
+  Dashboard: () => [hero(), chart(),
     ...(data.items.some(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder) ? [list('Low stock', data.items.filter(i => i.stock != null && i.reorder > 0 && i.stock <= i.reorder).map(i => `${i.name}: ${qty(i.stock)} ${KINDS[unit.kind][1]} left, reorder at ${qty(i.reorder)}`))] : []),
     stats([['Sales, last 100 shifts', rs(sum(data.shifts.filter(s => !s.reversed), 'sales')), () => [['Date', 'Salesman', 'Sales'], data.shifts.filter(s => !s.reversed).map(s => [when(s.created_at), s.staff, rs(s.sales)])]], ['Customers owe', rs(sum(of('customer'), 'balance')), balances('customer')], [sum(of('supplier'), 'balance') < 0 ? 'Supplier advance' : 'Owed to suppliers', rs(Math.abs(sum(of('supplier'), 'balance'))), balances('supplier')], ['Staff', String(of('staff').length), () => [['Name'], of('staff').map(p => [p.name])]],
       ...(unit.kind === 'lube' ? [['POS sales today', rs(data.pos_today), () => [['Time', 'By', 'Net'], (ops.sales || []).filter(s => pkDay(s.created_at) === day()).map(s => [when(s.created_at), byName(s.actor), rs(s.total - s.refunded)])]]] : [])]),
@@ -833,6 +834,14 @@ const csv = () => saveCsv('shifts.csv', ['Time', 'Salesman', 'Entered by', 'Sale
 // A long table gets a search box and shows 25 rows at a time. Nothing is redrawn or recalculated.
 function table(...args) {
   const card = plainTable(...args), lines = [...card.querySelectorAll('table tr')].slice(1);
+  if (args[0] === 'Recent shifts' && lines.length > 3) {
+    let all = false;
+    const btn = el('button', {type: 'button', className: 'btn-line show-more'});
+    const draw = () => { lines.forEach((line, i) => { line.hidden = !all && i >= 3; }); btn.textContent = all ? 'Show less ▴' : `Show all ${lines.length} ▾`; btn.ariaExpanded = all; };
+    btn.onclick = () => { all = !all; draw(); };
+    draw(); card.append(btn);
+    return card;
+  }
   if (lines.length <= 10) return card;
   let limit = 25;
   const find = el('input', {type: 'search', className: 'w-full table-find', placeholder: 'Search', ariaLabel: `Search ${args[0]}`});
@@ -960,6 +969,32 @@ function licences() {
   return el('div', {className: 'space-y-3'}, search, filter, box);
 }
 
+const khataDay = t => new Date(t).toLocaleDateString('en-CA', {timeZone: 'Asia/Karachi'});
+function khataSummary(p, type, owes) {
+  const t = (hist.khataTotals || []).find(x => x.party_id === p.id), cust = type === 'customer';
+  const ago = at => { const d = Math.round((new Date(khataDay(Date.now())) - new Date(khataDay(at))) / 864e5); return d <= 0 ? 'today' : `${d} day${d === 1 ? '' : 's'} ago`; };
+  const day = at => new Date(at).toLocaleDateString('en-GB', {timeZone: 'Asia/Karachi'});
+  return stats([[p.name, p.phone || 'No phone'], [owes, rs(Math.abs(p.balance))],
+    ...(t ? [[cust ? 'Total udhaar' : 'Total payable', rs(t.balance + t.paid)], [cust ? 'Total recovery' : 'Total paid', rs(t.paid)],
+      [cust ? 'Customer since' : 'Supplier since', `${day(t.first_at)} · ${ago(t.first_at)}`], [cust ? 'Last recovery' : 'Last payment', t.last_paid ? `${day(t.last_paid)} · ${ago(t.last_paid)}` : 'None yet']] : [])]);
+}
+// One khata with a date range. Udhaar and recovery sit in separate columns.
+function khata(p, type) {
+  const cust = type === 'customer', all = hist.ledger.filter(l => l.party_id === p.id), out = el('div', {className: 'space-y-3'});
+  const from = el('input', {type: 'date', className: 'field'}), to = el('input', {type: 'date', className: 'field'});
+  const draw = () => {
+    const rows = all.filter(l => (!from.value || khataDay(l.created_at) >= from.value) && (!to.value || khataDay(l.created_at) <= to.value));
+    const sum = sign => rows.reduce((n, l) => n + (Math.sign(l.amount) === sign ? Math.abs(l.amount) : 0), 0);
+    const oldest = rows[rows.length - 1];
+    out.replaceChildren(
+      el('p', {textContent: rows.length ? `Is muddat mein: pehle ka balance ${rs(oldest.balance - oldest.amount)} · ${cust ? 'udhaar' : 'maal'} ${rs(sum(1))} · ${cust ? 'recovery' : 'payment'} ${rs(sum(-1))} · aakhir mein ${rs(rows[0].balance)}` : 'In tareekhon mein koi entry nahi'}),
+      table('Ledger', ['Time (PKT)', 'Entry', cust ? 'Udhaar diya' : 'Payable', cust ? 'Recovery mili' : 'Paid', 'Balance'], rows.map(l => [whenSec(l.created_at), nice(l.note), l.amount > 0 ? rs(l.amount) : '-', l.amount < 0 ? rs(-l.amount) : '-', standing(l.balance, type)]), 'No entries'));
+  };
+  from.onchange = to.onchange = draw;
+  draw();
+  return el('div', {className: 'space-y-3'}, el('div', {className: 'grid grid-cols-2 gap-2'}, el('label', {}, 'Kab se', from), el('label', {}, 'Kab tak', to)),
+    ...(hist.ledger.length >= 500 ? [el('small', {textContent: 'Sirf station ki aakhri 500 entries load hoti hain; purani tareekh ki list adhoori ho sakti hai.'})] : []), out);
+}
 function party(type) {
   const label = type === 'customer' ? 'Customers' : 'Suppliers';
   const p = of(type).find(x => x.id === profile);
@@ -970,9 +1005,9 @@ function party(type) {
     const wa = type === 'customer' && digits && p.balance > 0 ? el('a', {className: 'btn-line', target: '_blank', rel: 'noopener', textContent: 'WhatsApp reminder',
       href: 'https://wa.me/' + (digits.startsWith('92') ? digits : '92' + digits.replace(/^0+/, '')) + '?text=' + encodeURIComponent(`Assalam o alaikum. Aap ka ${unit.station} par balance ${rs(p.balance)} hai. Meharbani farma kar ada kar dein. Shukriya.`)}) : null;
     return [ro(el('button', {className: 'btn-line', textContent: 'Back to ' + label.toLowerCase(), onclick: () => { profile = 0; render(); }})),
-      stats([[p.name, p.phone || 'No phone'], [owes, rs(Math.abs(p.balance))]]),
+      khataSummary(p, type, owes),
       ...(wa ? [el('div', {}, wa)] : []),
-      table('Ledger', ['Time (PKT)', 'Entry', 'Amount', 'Balance'], hist.ledger.filter(l => l.party_id === p.id).map(l => [whenSec(l.created_at), nice(l.note), rs(l.amount), standing(l.balance, type)]), 'No entries yet'),
+      khata(p, type),
       more('Edit details', form('Save ' + type + ' details', [input('name', 'Name', 'text', true, p.name), input('phone', 'Phone', 'tel', false, p.phone)], v => manage({action: 'editparty', party: p.id, name: v.name, phone: v.phone})))];
   }
   const rows = el('div');
@@ -983,7 +1018,7 @@ function party(type) {
 }
 
 
-const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription', ...(me.platform ? ['Licence Manager'] : [])] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Contacts', 'Settings'] : me.owner ? ['Settings'] : [])];
+const names = () => me.role === 'salesman' ? ['Shift Wizard', ...(unit.kind === 'lube' ? ['POS'] : []), 'My record', 'Settings'] : [...(me.owner ? ['Owner dashboard', 'Subscription', ...(me.platform ? ['Licence Manager'] : [])] : []), ...(unit ? ['Dashboard', 'Shift Wizard', 'Approvals', 'Accounts', 'Stock', ...(unit.kind !== 'lube' ? ['Rate change'] : []), 'Purchases', 'History', 'Reports', 'Operations', ...(unit.kind === 'lube' ? ['POS'] : []), 'Customers', 'Suppliers', 'Staff', 'Contacts', 'Settings'] : me.owner ? ['Settings'] : [])];
 function render() {
   hideBoot();
   $('#nav').replaceChildren(...navList(go));
@@ -997,7 +1032,7 @@ function render() {
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || page}),
     ...(unit && !['Subscription', 'Licence Manager', 'Owner dashboard'].includes(page) ? [el('p', {className: 'station-sub', textContent: `${unit.station}: ${KINDS[unit.kind][0]}`})] : []),
-    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...(unit && unit.kind !== 'lube' && ['Dashboard', 'Shift Wizard'].includes(page) ? [rateCard()] : []), ...kids); // the heading first, then the banner
+    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...(unit && unit.kind !== 'lube' && page === 'Shift Wizard' && me.role === 'salesman' ? [rateCard()] : []), ...kids); // the heading first, then the banner
   for (const x of $('#view').querySelectorAll(':scope > details > summary')) if (open.includes(x.textContent)) x.parentElement.open = true;
   if (me.readonly) lockView();
 }

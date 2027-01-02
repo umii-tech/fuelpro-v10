@@ -283,3 +283,29 @@ button:not(:disabled):active{transform:scale(.98)}
 @media (hover:hover){button:not(:disabled):hover{filter:brightness(1.08)}}
 :is(button,input,select,textarea,summary):focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
+
+.table-find{background:#0a1428;color:#fff;border:1px solid var(--line);border-radius:12px;padding:0 1rem}
+.light .table-find{background:#fff;color:#0f172a}
+table.stack td::before{flex:none;white-space:nowrap}
+#view[data-page="Licence Manager"] select{min-width:9rem}
+@media (max-width:899px){.station-sub{display:none}aside.top{position:static!important}}
+
+/* Phone sizes: smaller type and controls, never under a 44px touch target. */
+@media (max-width:899px){
+  html{font-size:14px}
+  body{font-size:14px;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  h2{font-size:1.4rem!important;margin:.25rem 0}
+  .card{padding:12px;border-radius:16px}
+  #view input:not([type=checkbox]):not([type=radio]),#view select,#view .field,aside.top select{min-height:44px;height:44px;padding-top:.25rem;padding-bottom:.25rem;font-size:15px}
+  #view button,#view a.btn-line,#view summary{min-height:44px;padding-top:.4rem;padding-bottom:.4rem;font-size:14px}
+  aside.top button{min-height:44px;min-width:44px}
+  aside.top{padding:8px;gap:6px}
+  .hero b,.hero .text-3xl,.hero .text-4xl{font-size:1.9rem}
+  table.stack tr{padding:.35rem .6rem;margin-bottom:.5rem}
+  table.stack td{padding-top:.2rem;padding-bottom:.2rem}
+}
+/* No control stays white in the dark theme. */
+html:not(.light) :is(input:not([type=checkbox]):not([type=radio]),select,textarea){background-color:#0a1428;color:#fff;border:1px solid var(--line);border-radius:12px;color-scheme:dark}
+html:not(.light) input[type=file]::file-selector-button{background:#112244;color:#fff;border:1px solid var(--line);border-radius:10px;padding:.5rem .8rem;margin-right:.6rem}
+/* Link buttons (Call, WhatsApp, Email) sit centred like real buttons. */
+a.btn-line{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none}

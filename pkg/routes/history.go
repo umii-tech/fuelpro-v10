@@ -19,6 +19,7 @@ const historySQL = `SELECT json_build_object('unit_id',$1::bigint,
  'rates',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT i.name item,h.old_price,h.new_price,h.stock,h.cost,h.actor,h.created_at FROM rate_history h JOIN items i ON i.id=h.item_id WHERE h.unit_id=$1 ORDER BY h.id DESC LIMIT 100) x),
  'purchases',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT p.*,i.name item,s.name supplier FROM purchases p JOIN items i ON i.id=p.item_id JOIN parties s ON s.id=p.supplier_id WHERE p.unit_id=$1 ORDER BY p.created_at DESC LIMIT 100) x),
  'expenses',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT category,amount,created_at FROM expenses WHERE unit_id=$1 ORDER BY id DESC LIMIT 200) x),
+ 'khataTotals',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT party_id,min(created_at) first_at,max(created_at) FILTER (WHERE amount<0 AND note<>'reversal') last_paid,sum(amount) balance,coalesce(sum(-amount) FILTER (WHERE amount<0 AND note<>'reversal'),0)-coalesce(sum(amount) FILTER (WHERE amount>0 AND note='reversal'),0) paid FROM ledger WHERE unit_id=$1 GROUP BY party_id) x),
  'ledger',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id seq,party_id,amount,note,created_at,sum(amount) OVER (PARTITION BY party_id ORDER BY id) balance FROM ledger WHERE unit_id=$1 ORDER BY id DESC LIMIT 500) x))`
 
 // History is for owners and managers; it exposes costs.
