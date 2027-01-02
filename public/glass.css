@@ -19,3 +19,8 @@ button,input,select,textarea{min-height:44px!important;padding:9px 12px!importan
 /* one dark glass theme everywhere, no mixed light */
 body,.card,.kpi,.panel,nav,.sidebar,header,table,input,select,textarea{color:#f8fafc!important}
 label,p,span,td,th,h1,h2,h3{color:inherit}
+/* overlap fixes */
+label{display:block!important;margin:0 0 6px!important;position:static!important}
+input,select,textarea{position:static!important;width:100%!important;box-sizing:border-box!important}
+.card,.panel{overflow:visible!important}
+canvas,svg{max-height:220px!important;width:100%!important}
