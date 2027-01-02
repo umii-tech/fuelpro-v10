@@ -33,7 +33,11 @@ func Fail(w http.ResponseWriter, code int, msg string) {
 
 func Internal(w http.ResponseWriter, err error) {
 	log.Println(err)
-	Fail(w, 500, "server error, please retry")
+	msg := "server error, please retry"
+	if e := err.Error(); strings.Contains(e, "does not exist") && (strings.Contains(e, "cash_moves") || strings.Contains(e, "move_id") || strings.Contains(e, "advance_settlements") || strings.Contains(e, "handover_resolutions")) {
+		msg = "database update pending: run db/023_cashmove.sql"
+	}
+	Fail(w, 500, msg)
 }
 
 // Who is the caller. Units is the only set of businesses this caller may touch.

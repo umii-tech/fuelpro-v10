@@ -115,7 +115,11 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 			run("save failed", `INSERT INTO money(unit_id,account,amount,note,ref,move_id) VALUES($1,'transit',$2,'handover received',$3,$4)`, in.Unit, -r.Received, in.ID, r.MoveID)
 		}
 	}
-	run("confirm or dispute the pending handover first", `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM cash_moves WHERE unit_id=$1 AND to_staff=$2 AND type='handover' AND status='pending')`, in.Unit, in.StaffID)
+	if HasCashMoves(ctx, tx) {
+		run("confirm or dispute the pending handover first", `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM cash_moves WHERE unit_id=$1 AND to_staff=$2 AND type='handover' AND status='pending')`, in.Unit, in.StaffID)
+	} else if len(in.Moves)+len(in.Receipts) > 0 {
+		return 0, 0, errors.New("database update pending: run db/023_cashmove.sql")
+	}
 	account := map[string]string{"handover": "transit", "owner_advance": "advance", "purchase_advance": "advance", "owner_drawing": "drawing", "bank_deposit": "bank"}
 	for _, m := range in.Moves {
 		if failed != nil {

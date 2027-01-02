@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"strings"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -24,6 +25,9 @@ const ownerSQL = `SELECT coalesce(json_agg(x),'[]') FROM (SELECT st.name station
 // $2 is 0 for managers and owners, or the salesman whose limited view this is.
 // Every figure comes from one grouped pass per table (not one subquery per party and per day),
 // so the business screen costs the same number of database round trips whatever its size.
+const handoverSQL = ` 'handovers',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT m.id,p.name sender,m.amount,m.to_staff,m.created_at FROM cash_moves m JOIN parties p ON p.id=m.from_staff WHERE m.unit_id=$1 AND m.type='handover' AND m.status='pending' AND ($2=0 OR m.to_staff=$2) ORDER BY m.id) x),
+`
+
 const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
  'pos_today',(SELECT coalesce(sum(total-refunded),0) FROM sales WHERE unit_id=$1 AND $2=0 AND (created_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date),
  'daily',(SELECT coalesce(json_agg(x),'[]') FROM (WITH days AS (SELECT d::date d FROM generate_series((now() AT TIME ZONE 'Asia/Karachi')::date-interval '13 days',(now() AT TIME ZONE 'Asia/Karachi')::date,interval '1 day') d),
@@ -33,7 +37,6 @@ const unitSQL = `SELECT json_build_object('unit_id',$1::bigint,
      AND created_at>=((now() AT TIME ZONE 'Asia/Karachi')::date-13)::timestamp AT TIME ZONE 'Asia/Karachi' GROUP BY 1)
    SELECT to_char(days.d,'YYYY-MM-DD') AS day,coalesce(sh.sales,0)+coalesce(po.sales,0) sales,coalesce(sh.variance,0) variance
    FROM days LEFT JOIN sh ON sh.d=days.d LEFT JOIN po ON po.d=days.d) x),
- 'handovers',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT m.id,p.name sender,m.amount,m.to_staff,m.created_at FROM cash_moves m JOIN parties p ON p.id=m.from_staff WHERE m.unit_id=$1 AND m.type='handover' AND m.status='pending' AND ($2=0 OR m.to_staff=$2) ORDER BY m.id) x),
  'accounts',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,type,name FROM bank_accounts WHERE unit_id=$1 AND active ORDER BY name) x),
  'items',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT id,name,price,stock,capacity,reorder,CASE WHEN $2=0 THEN cost ELSE 0 END cost,CASE WHEN $2=0 THEN last_rate ELSE 0 END last_rate FROM items WHERE unit_id=$1 ORDER BY name) x),
  'nozzles',(SELECT coalesce(json_agg(x),'[]') FROM (SELECT n.id,n.name,n.reading,i.name product,i.price FROM nozzles n JOIN items i ON i.id=n.item_id WHERE n.unit_id=$1 ORDER BY n.id) x),
@@ -84,6 +87,10 @@ func State(w http.ResponseWriter, r *http.Request) {
 			self = 0
 		}
 		query, args = unitSQL, []any{unit, self}
+		// Without migration 023 the business screen still opens, only without handovers.
+		if app.HasCashMoves(r.Context(), db) {
+			query = strings.Replace(query, " 'accounts',(", handoverSQL+" 'accounts',(", 1)
+		}
 	}
 	var out []byte
 	if err := db.QueryRowContext(r.Context(), query, args...).Scan(&out); err != nil {
