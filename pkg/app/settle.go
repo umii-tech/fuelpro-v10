@@ -28,6 +28,9 @@ func Snapshot(ctx context.Context, tx *sql.Tx, in *Input) error {
 
 // Settle posts a snapshotted shift. Errors are safe to show to the user.
 func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted time.Time) (sales, expected int64, err error) {
+	if err = segment(ctx, tx, &in); err != nil {
+		return 0, 0, err
+	}
 	raw, _ := json.Marshal(in)
 	var failed error
 	run := func(msg, q string, args ...any) {
@@ -49,7 +52,10 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 	run("save failed", `SELECT set_config('app.ref',$1,true)`, in.ID)
 	var last sql.NullInt64
 	_ = tx.QueryRowContext(ctx, `SELECT counted FROM shifts WHERE unit_id=$1 AND id<>$2 AND reversed_at IS NULL ORDER BY created_at DESC LIMIT 1`, in.Unit, in.ID).Scan(&last)
-	sort.Slice(in.Lines, func(i, j int) bool { return in.Lines[i].NozzleID < in.Lines[j].NozzleID })
+	sort.Slice(in.Lines, func(i, j int) bool {
+		a, b := in.Lines[i], in.Lines[j]
+		return a.NozzleID < b.NozzleID || (a.NozzleID == b.NozzleID && a.Opening < b.Opening)
+	})
 	for _, l := range in.Lines {
 		if failed != nil {
 			break
@@ -60,11 +66,13 @@ func Settle(ctx context.Context, tx *sql.Tx, in Input, actor string, submitted t
 			break
 		}
 		sold := l.Closing - l.Opening - l.Test
+		run("save failed", `SELECT set_config('app.price',$1::text,true)`, fmt.Sprint(l.Price))
 		sales += Value(sold, l.Price)
 		if sold > 0 {
 			run("sale is larger than stock", `UPDATE items SET stock=stock-$1,sold=sold+$1 WHERE id=$2`, sold, item)
 		}
 	}
+	run("save failed", `SELECT set_config('app.price','',true)`)
 	for _, s := range in.Items {
 		sales += Value(s.Qty, s.Price)
 		run("not enough stock", `UPDATE items SET stock=stock-$1,sold=sold+$1 WHERE id=$2 AND unit_id=$3`, s.Qty, s.ItemID, in.Unit)

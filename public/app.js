@@ -333,12 +333,17 @@ const pages = {
         ...(salesman ? [el('p', {textContent: 'Ask your manager to complete the setup; then this screen shows the shift form.'})] : [])];
     }
     const reads = lube ? [el('p', {textContent: 'Record product sales in POS. Do not include POS cash in counted cash here.'})]
-      : data.nozzles.flatMap(z => [input('c' + z.id, `${z.name} closing (${u}, opening ${qty(z.reading)}, ${rs(z.price)}/${u})`), input('t' + z.id, `${z.name} test (${u})`, 'number', false)]);
+      : data.nozzles.flatMap(z => [input('c' + z.id, `${z.name} closing (${u}, opening ${qty(z.reading)}, ${rs(z.price)}/${u})`), input('t' + z.id, `${z.name} test (${u})`, 'number', false), ...((rates.changes || []).some(c => c.status === 'approved' && c.nozzles.some(x => x.nozzle_id === z.id && !x.used)) ? [input('n' + z.id, `${z.name} test, naye rate ke baad`, 'number', false)] : [])]);
     const who = salesman ? me.staff : '';
     const prev = data.shifts.find(s => !s.reversed);
     const head = t => el('h3', {className: 'font-bold pt-2', textContent: t});
     const sticky = el('div', {className: 'sticky-sum', role: 'status'});
     const press = salesman ? 'Send for approval' : 'Save and post';
+    // Nozzle lines split at approved rate change readings, exactly as the server will post them.
+    const split = l => { const cuts = (rates.changes || []).filter(c => c.status === 'approved').flatMap(c => c.nozzles.filter(z => z.nozzle_id === l.id && !z.used && z.reading != null).map(z => ({at: z.reading, old: c.old_price, now: c.new_price}))).sort((a, b) => a.at - b.at);
+      let part = {opening: l.opening, closing: l.closing, test: l.test, price: l.price}; const out = [];
+      for (const c of cuts) { const at = Math.min(Math.max(c.at, part.opening), l.closing); out.push({...part, closing: at, price: c.old}); part = {...part, opening: at, test: 0, price: c.now}; }
+      part.test += l.testNew; return [...out, part]; };
     let live; // the figures behind the live preview, reused by the review popup
     const shift = form('Shift entry', [head('1. Meters'), select('staff', 'Salesman running this shift', of('staff').filter(p => p.active), who), ...reads, head('2. Cash'),
       input('float', 'Opening cash', 'number', false), input('bank', 'Bank amount (Rs.)', 'number', false), select('bank_id', 'Which bank account', accountsOf('bank'), '', false),
@@ -349,7 +354,7 @@ const pages = {
       if (!await ask('Review shift', [`${dmy(v.date)}, ${nice(v.shift_type)} shift`, `Sold: ${qty(sold)} ${u}`], {label: press, rows: (shift.oninput(), hisab(live))})) throw Error('Not submitted. Check the entries.');
       if (queued().some(q => q.body.unit === unit.id)) throw Error('Pehle wali pending shift bhejein ya radd karein, phir nayi shift save karein.');
       const body = {note: v.note, head: v.head, id: saleId, unit: unit.id, shift_type: v.shift_type, date: v.date, reason: v.reason, staff_id: Number(v.staff),
-        lines: lube ? [] : data.nozzles.map(z => ({nozzle_id: z.id, opening: z.reading, closing: n(v['c' + z.id], 1000), test: n(v['t' + z.id], 1000)})),
+        lines: lube ? [] : data.nozzles.map(z => ({nozzle_id: z.id, opening: z.reading, closing: n(v['c' + z.id], 1000), test: n(v['t' + z.id], 1000), test_new: n(v['n' + z.id], 1000)})),
         items: [],
         float: n(v.float, 100), bank: n(v.bank, 100), bank_id: Number(v.bank_id || 0), digital_id: Number(v.digital_id || 0), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100),
         credits: entries(f, 'u'), recoveries: entries(f, 'r'), payments: entries(f, 's')};
@@ -368,7 +373,7 @@ const pages = {
     shift.querySelector('button.btn').before(sticky);
     shift.oninput = () => {
       const v = Object.fromEntries(new FormData(shift));
-      const i = {lines: lube ? [] : data.nozzles.map(z => ({opening: z.reading, closing: v['c' + z.id] ? n(v['c' + z.id], 1000) : z.reading, test: n(v['t' + z.id], 1000), price: z.price})),
+      const i = {lines: lube ? [] : data.nozzles.flatMap(z => split({id: z.id, opening: z.reading, closing: v['c' + z.id] ? n(v['c' + z.id], 1000) : z.reading, test: n(v['t' + z.id], 1000), testNew: n(v['n' + z.id], 1000), price: z.price})),
         float: n(v.float, 100), bank: n(v.bank, 100), digital: n(v.digital, 100), expense: n(v.expense, 100), counted: n(v.counted, 100), credits: entries(shift, 'u'), recoveries: entries(shift, 'r'), payments: entries(shift, 's')};
       // 1. A closing below the opening, or a test above what was sold, can never be saved.
       const bad = lube ? [] : data.nozzles.flatMap(z => { const c = n(v['c' + z.id], 1000), t = n(v['t' + z.id], 1000); return c < z.reading ? [`${z.name}: closing ${qty(c)} ${u} is below the opening ${qty(z.reading)} ${u}`] : t > c - z.reading ? [`${z.name}: test ${qty(t)} ${u} is more than the ${qty(c - z.reading)} ${u} sold`] : []; });
@@ -894,8 +899,39 @@ function render() {
   // is sent) and the licence console belongs to the platform owner; everything else is locked.
   if (page === 'Subscription' || page === 'Licence Manager') kids.forEach(k => { k.dataset.ro = 'ok'; });
   $('#view').replaceChildren(el('h2', {className: 'text-2xl font-bold', textContent: page === 'Subscription' || page === 'Licence Manager' ? page : page === 'Owner dashboard' ? 'All stations' : page === 'History' ? 'History' : page === 'Settings' && !unit ? 'Settings' : (page === 'Staff' && profile && of('staff').find(x => x.id === profile)?.name) || `${unit.station}: ${KINDS[unit.kind][0]}`}),
-    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...kids); // the heading first, then the banner
+    ...(me.readonly && page !== 'Subscription' ? [readonlyBanner()] : []), ...(['Dashboard', 'Shift Wizard'].includes(page) ? queueCard() : []), ...(unit && unit.kind !== 'lube' && ['Dashboard', 'Shift Wizard'].includes(page) ? [rateCard()] : []), ...kids); // the heading first, then the banner
   if (me.readonly) lockView();
+}
+// ---- Rate change: schedule, meter readings at the pump, owner approval, audit ----
+let rates = {};
+function rateCard() {
+  const u = unit.id, box = el('div', {className: 'card space-y-2'});
+  const act = async body => { try { await api('rate', {unit: u, ...body}); await refresh(); render(); show('Saved'); } catch (e) { show(e.message, true); } };
+  const btn = (text, fn, cls = 'btn') => el('button', {type: 'button', className: cls, textContent: text, onclick: fn});
+  const draw = () => {
+    if (rates.unit_id !== u) return;
+    const open = rates.changes.filter(c => c.status !== 'approved');
+    const cards = open.map(c => {
+      const head = el('p', {className: 'font-bold', textContent: `${c.item}: → ${rs(c.new_price)} · ${when(c.effective_at)}`});
+      if (c.status === 'read') return el('div', {className: 'space-y-2'}, head, ...c.nozzles.map(z => el('p', {textContent: `${z.name}: ${qty(z.reading)}`})), el('p', {textContent: `Reading: ${byName(c.read_by)} · ${when(c.changed_at)} ${c.late_reason}`}),
+        ...(me.owner ? [btn('Manzoor', () => act({action: 'approve', id: c.id})), btn('Wapas', () => act({action: 'back', id: c.id}), 'btn-line')] : [el('p', {textContent: 'Owner ki manzoori baqi hai'})]));
+      if (!c.due) return el('div', {className: 'space-y-2'}, head, ...(me.owner ? [btn('Radd', () => act({action: 'cancel', id: c.id}), 'btn-line')] : []));
+      const boxes = c.nozzles.map(z => [z.nozzle_id, input('r' + z.nozzle_id, `${z.name} reading, rate badalte waqt`)]);
+      const why = input('reason', 'Wajah (der se darj karein to)', 'text', false);
+      return el('div', {className: 'space-y-2'}, head, ...boxes.map(b => b[1]), ...(me.owner ? [why] : []), btn('Reading bhejo', () => {
+        const got = boxes.map(([id, b]) => [id, b.querySelector('input').value]);
+        if (got.some(g => g[1] === '')) return show('Har nozzle ki reading likhein', true);
+        act({action: 'read', id: c.id, reason: why.querySelector('input').value, readings: Object.fromEntries(got.map(([id, v]) => [id, n(v, 1000)]))});
+      }));
+    });
+    let plan = [];
+    if (me.owner && rates.items.length) plan = [more('Naya rate schedule karein', form('Rate change', [select('item', 'Product', rates.items), input('price', 'Naya rate (Rs.)'), input('date', 'Kis din se', 'date', true, day()), input('time', 'Waqt', 'time')], v => api('rate', {unit: u, action: 'schedule', item: Number(v.item), price: n(v.price, 100), at: `${v.date} ${v.time}`}), 'Schedule karo'))];
+    box.replaceChildren(el('h3', {className: 'font-bold', textContent: 'Rate change'}), ...cards, ...plan,
+      ...(rates.audit.length ? [more('Rate change audit', table('Audit', ['Time (PKT)', 'Change', 'By', 'Detail'], rates.audit.map(a => [when(a.created_at), a.change_id, byName(a.actor), a.detail]), ''))] : []));
+  };
+  draw();
+  api('rate?unit=' + u).then(r => { const fresh = JSON.stringify(r) !== JSON.stringify(rates); rates = r; if (fresh) draw(); }).catch(() => {});
+  return box;
 }
 // ---- Offline shifts: kept on this phone until the server accepts them ----
 const queueKey = () => 'offq:' + (me.owner ? me.name : me.staff);
@@ -1047,6 +1083,7 @@ async function refresh() {
   if (['Subscription', 'Licence Manager'].includes(page)) want.billing = 'account';
   else if (page === 'Owner dashboard') want.data = 'state?view=owner';
   else if (u) want.data = 'state?unit=' + u; // no station yet: Settings shows only owner tools
+  if (page === 'Shift Wizard' && unit && unit.kind !== 'lube') rates = await api('rate?unit=' + u).catch(() => rates);
   if (page === 'Approvals') want.queue = 'approve?unit=' + u;
   if (page === 'Reports') want.report = `report?unit=${u}&from=${range.from}&to=${range.to}`;
   if (page === 'Operations' || (page === 'POS' && me.role !== 'salesman') || (page === 'Dashboard' && unit?.kind === 'lube')) want.ops = 'ops?unit=' + u;

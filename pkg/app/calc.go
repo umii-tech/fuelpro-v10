@@ -11,6 +11,7 @@ type Line struct {
 	Closing  int64 `json:"closing"`
 	Test     int64 `json:"test"`
 	Price    int64 `json:"price"`
+	TestNew  int64 `json:"test_new,omitempty"` // test litres drawn after a mid-shift rate change
 }
 
 type Entry struct {
@@ -58,7 +59,7 @@ func (in Input) Validate() error {
 			return errors.New("nozzle repeated")
 		}
 		seen[l.NozzleID] = true
-		if l.Closing < l.Opening || l.Test < 0 || l.Test > l.Closing-l.Opening {
+		if l.Closing < l.Opening || l.Test < 0 || l.TestNew < 0 || l.Test+l.TestNew > l.Closing-l.Opening {
 			return errors.New("check closing and test readings")
 		}
 		vals = append(vals, l.Opening, l.Closing)

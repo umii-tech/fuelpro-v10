@@ -3,6 +3,7 @@ package routes
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"fuelpro/pkg/app"
@@ -58,7 +59,12 @@ func Reverse(w http.ResponseWriter, r *http.Request) {
 		app.Internal(w, err)
 		return
 	}
-	for _, l := range in.Lines {
+	for i := len(in.Lines) - 1; i >= 0; i-- {
+		l := in.Lines[i]
+		if _, err = tx.ExecContext(ctx, `SELECT set_config('app.price',$1,true)`, strconv.FormatInt(l.Price, 10)); err != nil {
+			app.Internal(w, err)
+			return
+		}
 		var item int64
 		// Only the latest shift on a nozzle can be reversed.
 		err = tx.QueryRowContext(ctx, `UPDATE nozzles SET reading=$1 WHERE id=$2 AND unit_id=$3 AND reading=$4 RETURNING item_id`, l.Opening, l.NozzleID, q.Unit, l.Closing).Scan(&item)
@@ -70,6 +76,10 @@ func Reverse(w http.ResponseWriter, r *http.Request) {
 			app.Internal(w, err)
 			return
 		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE rate_readings SET shift_id=NULL WHERE shift_id=$1`, q.ID); err != nil {
+		app.Internal(w, err)
+		return
 	}
 	for _, s := range in.Items {
 		if _, err = tx.ExecContext(ctx, `UPDATE items SET stock=stock+$1,sold=sold-$1 WHERE id=$2 AND unit_id=$3`, s.Qty, s.ItemID, q.Unit); err != nil {

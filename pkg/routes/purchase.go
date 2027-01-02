@@ -113,6 +113,10 @@ func Purchase(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, s := range steps {
 		if _, err = tx.ExecContext(ctx, s.query, s.args...); err != nil {
+			if strings.Contains(err.Error(), "rate change open") {
+				app.Fail(w, 422, "a rate change is open for this product: keep the present sale rate")
+				return
+			}
 			if strings.Contains(err.Error(), "tank capacity exceeded") {
 				app.Fail(w, 422, "delivery is larger than the tank capacity")
 				return
